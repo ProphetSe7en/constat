@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"math"
 	"runtime"
 	"sort"
 	"strings"
@@ -25,10 +26,15 @@ type Container struct {
 	CPU             float64 `json:"cpu"`
 	Memory          uint64  `json:"memory"`
 	MemoryLimit     uint64  `json:"memoryLimit"`
+	MemoryTotal     uint64  `json:"memoryTotal,omitempty"`  // as docker stats; Memory is process memory
+	MemoryCache     uint64  `json:"memoryCache,omitempty"`  // active file cache
+	MemoryKernel    uint64  `json:"memoryKernel,omitempty"` // page tables, slab and other kernel memory
 	AvgCPU          float64     `json:"avgCpu"`
 	AvgMemory       uint64      `json:"avgMemory"`
 	NetRxRate       float64     `json:"netRxRate"`
 	NetTxRate       float64     `json:"netTxRate"`
+	DiskReadRate    float64     `json:"diskReadRate"`
+	DiskWriteRate   float64     `json:"diskWriteRate"`
 	Networks        []string    `json:"networks"`
 	RecentStats     []StatPoint `json:"recentStats,omitempty"`
 	Created         string      `json:"created,omitempty"`
@@ -62,6 +68,11 @@ func (app *App) ListContainers(ctx context.Context) ([]Container, error) {
 	}
 
 	containers := make([]Container, len(raw))
+	cfg, cfgErr := ReadConfig(configPath)
+	if cfgErr != nil {
+		cfg = nil
+	}
+	restartLabel := app.restartLabelFrom(cfg)
 
 	for i, c := range raw {
 		name := ""
@@ -81,7 +92,7 @@ func (app *App) ListContainers(ctx context.Context) ([]Container, error) {
 		}
 
 		hasLabel := false
-		if v, ok := inspect.Config.Labels[app.restartLabel]; ok && v == "true" {
+		if v, ok := inspect.Config.Labels[restartLabel]; ok && v == "true" {
 			hasLabel = true
 		}
 		effectiveRestart := hasLabel && !app.isRestartDisabled(name)
@@ -181,8 +192,13 @@ func (app *App) ListContainers(ctx context.Context) ([]Container, error) {
 				containers[i].CPU = live.CPU
 				containers[i].Memory = live.Memory
 				containers[i].MemoryLimit = live.MemoryLimit
+				containers[i].MemoryTotal = live.MemoryTotal
+				containers[i].MemoryCache = live.MemoryCache
+				containers[i].MemoryKernel = live.MemoryKernel
 				containers[i].NetRxRate = live.NetRxRate
 				containers[i].NetTxRate = live.NetTxRate
+				containers[i].DiskReadRate = live.DiskReadRate
+				containers[i].DiskWriteRate = live.DiskWriteRate
 			}
 			if avgCPU, avgMem, ok := app.stats.GetAverage(name); ok {
 				containers[i].AvgCPU = avgCPU
@@ -239,6 +255,39 @@ func calculateCPUPercent(stats *container.StatsResponse) float64 {
 	return 0.0
 }
 
+// memParts splits a container's memory use.
+//   - total: usage minus inactive file cache, the number docker stats shows.
+//   - process: what the processes themselves hold (anon + shmem). Leaves
+//     out file cache and kernel memory, such as the page tables a program
+//     that memory-maps large files (libtorrent 2) builds up.
+//   - cache: active file cache.
+//   - kernel: the rest of the cgroup's charge (page tables, slab, ...).
+type memParts struct {
+	total, process, cache, kernel uint64
+}
+
+func memBreakdown(stats *container.StatsResponse) memParts {
+	p := memParts{total: calculateMemUsage(stats)}
+	s := stats.MemoryStats.Stats
+	if anon, ok := s["anon"]; ok { // cgroup v2
+		p.process = anon + s["shmem"]
+		p.cache = s["active_file"]
+		used := anon + s["file"]
+		if stats.MemoryStats.Usage > used {
+			p.kernel = stats.MemoryStats.Usage - used
+		}
+	} else if rss, ok := s["rss"]; ok { // cgroup v1
+		p.process = rss + s["shmem"]
+		p.cache = s["active_file"]
+	} else {
+		p.process = p.total
+	}
+	if p.process > p.total && p.total > 0 {
+		p.process = p.total
+	}
+	return p
+}
+
 // calculateMemUsage returns memory usage minus cache
 func calculateMemUsage(stats *container.StatsResponse) uint64 {
 	usage := stats.MemoryStats.Usage
@@ -252,6 +301,51 @@ func calculateMemUsage(stats *container.StatsResponse) uint64 {
 }
 
 // formatUptime formats a duration into a human-readable string
+// blkioTotals sums the bytes read and written across every block device
+// in the stats' io_service_bytes_recursive list. cgroup v2 reports "read"
+// and "write", v1 "Read" and "Write"; v1 also lists "Total", which is
+// skipped so nothing is counted twice.
+func blkioTotals(stats *container.StatsResponse) (read, write uint64) {
+	for _, e := range stats.BlkioStats.IoServiceBytesRecursive {
+		switch strings.ToLower(e.Op) {
+		case "read":
+			read += e.Value
+		case "write":
+			write += e.Value
+		}
+	}
+	return read, write
+}
+
+// counterRate turns two readings of a growing counter into a per-second
+// rate. A counter that went backwards (container restart) gives 0.
+func counterRate(cur, prev uint64, elapsed float64) float64 {
+	if cur < prev || elapsed <= 0 {
+		return 0
+	}
+	return float64(cur-prev) / elapsed
+}
+
+// diskSmoothSeconds is the time constant of the live disk rate. Disk I/O
+// comes in short bursts, so the rate of the last stats sample (about one
+// second) is zero most of the time; the live value is an exponential
+// moving average over roughly this many seconds instead.
+const diskSmoothSeconds = 20.0
+
+// smoothRate folds a new per-second sample into the moving average,
+// weighted by how much time the sample covers.
+func smoothRate(prev, sample, elapsed float64) float64 {
+	if elapsed <= 0 {
+		return prev
+	}
+	alpha := 1 - math.Exp(-elapsed/diskSmoothSeconds)
+	v := prev + alpha*(sample-prev)
+	if v < 1 {
+		return 0
+	}
+	return v
+}
+
 func formatUptime(d time.Duration) string {
 	days := int(d.Hours() / 24)
 	hours := int(d.Hours()) % 24

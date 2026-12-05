@@ -77,10 +77,12 @@ func main() {
 	// config file is missing or fields are blank.
 	maxR, cooldown := loadRestartConfig()
 	restartMgr := NewRestartManager(cli, events, maxR, cooldown)
+	restartMgr.notifyExhausted = notifyRestartExhausted
 
 	// Sequence executor reacts to auto-restart-recovered/exhausted events
 	// from the manager. Wire after both exist.
 	seqExecutor.WireRestartManager(restartMgr, events)
+	seqExecutor.SetNotifier(notifySequenceRun)
 
 	// Registry credential store for private image update checks.
 	// Must be created before the UpdateChecker so it can pass auth headers
@@ -99,6 +101,9 @@ func main() {
 		restartDisabled: make(map[string]bool),
 	}
 	app.loadRestartDisabled()
+	restartMgr.eligible = app.autoRestartEligible
+	restartMgr.setStatus = statsCollector.SetContainerStatus
+	go restartMgr.Run(ctx)
 
 	// Start Docker event watcher
 	go app.WatchEvents(ctx)
@@ -189,8 +194,11 @@ func main() {
 	mux.HandleFunc("POST /api/sequences/{id}/start", app.handleStartSequence)
 	mux.HandleFunc("POST /api/sequences/{id}/stop", app.handleStopSequence)
 	mux.HandleFunc("POST /api/sequences/{id}/restart", app.handleRestartSequence)
+	mux.HandleFunc("GET /api/sequences/{id}/runs", app.handleSequenceRuns)
 	mux.HandleFunc("POST /api/sequences/abort", app.handleAbortSequence)
 	mux.HandleFunc("GET /api/sequences/status", app.handleSequenceStatus)
+	mux.HandleFunc("GET /api/sequences/queue", app.handleSequenceQueue)
+	mux.HandleFunc("DELETE /api/sequences/queue/{qid}", app.handleDequeueSequence)
 	mux.HandleFunc("GET /api/sequences/stream", app.handleSequencesSSE)
 
 	// Image management
@@ -512,10 +520,42 @@ func (app *App) isRestartDisabled(name string) bool {
 	return app.restartDisabled[name]
 }
 
+// restartLabelFrom returns the auto-restart label name. RESTART_LABEL in
+// constat.conf (editable in Settings) wins over the environment variable,
+// the same order the script has always used.
+func (app *App) restartLabelFrom(cfg *ConfigData) string {
+	if cfg != nil && strings.TrimSpace(cfg.RestartLabel) != "" {
+		return strings.TrimSpace(cfg.RestartLabel)
+	}
+	return app.restartLabel
+}
+
+// autoRestartEligible reports whether Constat may auto-restart `name`:
+// the restart label is "true", auto-restart is not switched off for it in
+// the UI, and it is not in EXCLUDE_CONTAINERS.
+func (app *App) autoRestartEligible(name string, labels map[string]string) bool {
+	cfg, err := ReadConfig(configPath)
+	if err != nil {
+		cfg = nil
+	}
+	if labels[app.restartLabelFrom(cfg)] != "true" || app.isRestartDisabled(name) {
+		return false
+	}
+	if cfg != nil && cfg.ExcludeContainers != "" {
+		for _, ex := range strings.Split(cfg.ExcludeContainers, ",") {
+			if strings.EqualFold(strings.TrimSpace(ex), name) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // loadRestartConfig reads MaxRestarts + RestartCooldown from constat.conf
 // for the auto-restart manager. Both fields are optional — defaults match
 // the UI placeholders in Settings (3 attempts, 300 s cooldown). Negative
-// or unparseable values are clamped to the defaults.
+// or unparseable values are clamped to the defaults. MaxRestarts 0 means
+// unlimited.
 func loadRestartConfig() (int, time.Duration) {
 	maxR := 3
 	cooldown := 300 * time.Second
@@ -524,7 +564,8 @@ func loadRestartConfig() (int, time.Duration) {
 		return maxR, cooldown
 	}
 	if cfg.MaxRestarts != "" {
-		if n, perr := strconv.Atoi(cfg.MaxRestarts); perr == nil && n > 0 {
+		// 0 is valid: restart indefinitely (documented in constat.conf).
+		if n, perr := strconv.Atoi(cfg.MaxRestarts); perr == nil && n >= 0 {
 			maxR = n
 		}
 	}

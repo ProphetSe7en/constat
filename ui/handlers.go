@@ -732,6 +732,50 @@ func sendGotifyMaintenance(title, description string) {
 	sendGotifyMessage(fmt.Sprintf("%s: %s", botName, title), description, 3)
 }
 
+// notifyRestartExhausted sends the "Health Escalation" message when the
+// auto-restart manager stops a container that stayed unhealthy after
+// MAX_RESTARTS restarts. Same wording and webhook as the old script.
+func notifyRestartExhausted(name string, maxRestarts int) {
+	cfg, err := ReadConfig(configPath)
+	if err != nil || cfg == nil {
+		return
+	}
+	botName := cfg.BotName
+	if botName == "" {
+		botName = "Constat"
+	}
+	text := fmt.Sprintf("%s stopped after %d unhealthy restarts without recovery", name, maxRestarts)
+
+	if cfg.EnableDiscord == "true" && cfg.WebhookHealth != "" {
+		color, perr := strconv.ParseInt(strings.TrimPrefix(cfg.ColorDied, "#"), 16, 32)
+		if perr != nil || cfg.ColorDied == "" {
+			color = 0xed4245
+		}
+		payload := map[string]any{
+			"username": botName,
+			"embeds": []map[string]any{{
+				"author": map[string]string{"name": fmt.Sprintf("⚠ %s: Health Escalation", botName)},
+				"color":  color,
+				"fields": []map[string]any{{
+					"name":   "Container stopped",
+					"value":  "```" + text + "```",
+					"inline": false,
+				}},
+				"footer":    map[string]string{"text": fmt.Sprintf("Constat v%s by ProphetSe7en", Version)},
+				"timestamp": time.Now().UTC().Format(time.RFC3339),
+			}},
+		}
+		body, _ := json.Marshal(payload)
+		resp, err := sharedNotifyClient.Post(cfg.WebhookHealth, "application/json", bytes.NewReader(body))
+		if err != nil {
+			log.Printf("Discord health escalation: send failed: %v", err)
+		} else {
+			resp.Body.Close()
+		}
+	}
+	sendGotifyMessage(fmt.Sprintf("%s: Health Escalation", botName), fmt.Sprintf("**%s** stopped after %d unhealthy restarts without recovery", name, maxRestarts), 8)
+}
+
 func (app *App) handleTestGotify(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		URL   string `json:"url"`
@@ -1098,6 +1142,16 @@ func (app *App) handleUpdateConfig(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "cleanupVolumes must be 'true' or 'false'")
 		return
 	}
+	if config.CleanupMinAgeDays != "" {
+		if n, err := strconv.Atoi(config.CleanupMinAgeDays); err != nil || n < 0 || n > 365 {
+			writeError(w, 400, "Keep unused images for: a number of days from 0 to 365")
+			return
+		}
+	}
+	if len(config.CleanupKeep) > 1000 || !validKeepPatterns.MatchString(config.CleanupKeep) {
+		writeError(w, 400, "Always keep: image names with letters, digits and . _ - / : @ * ? only, separated by spaces or commas")
+		return
+	}
 
 	// Validate time format
 	if config.TimeFormat != "" && config.TimeFormat != "24h" && config.TimeFormat != "12h" {
@@ -1179,6 +1233,10 @@ func (app *App) handleUpdateConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		if entry.Action != "warn" && entry.Action != "restart" {
 			writeError(w, 400, fmt.Sprintf("Invalid memory watch action '%s': must be 'warn' or 'restart'", entry.Action))
+			return
+		}
+		if entry.Metric != "" && entry.Metric != "process" && entry.Metric != "total" {
+			writeError(w, 400, fmt.Sprintf("Invalid memory watch metric '%s': must be 'process' or 'total'", entry.Metric))
 			return
 		}
 		if entry.Duration != "" {
@@ -2314,7 +2372,7 @@ func writeSeqExecError(w http.ResponseWriter, err error) {
 		writeError(w, 409, err.Error())
 	case errors.Is(err, ErrSeqNotFound):
 		writeError(w, 404, err.Error())
-	case errors.Is(err, ErrNotRunning):
+	case errors.Is(err, ErrNotRunning), errors.Is(err, ErrQueueFull), errors.Is(err, ErrAlreadyQueued):
 		writeError(w, 409, err.Error())
 	default:
 		log.Printf("writeSeqExecError: unexpected error: %v", err)
@@ -2323,55 +2381,95 @@ func writeSeqExecError(w http.ResponseWriter, err error) {
 }
 
 func (app *App) handleStartSequence(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if !validSequenceID.MatchString(id) {
-		writeError(w, 400, "Invalid sequence ID")
-		return
-	}
-	if err := app.sequences.StartSequence(id); err != nil {
-		writeSeqExecError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusAccepted)
-	writeJSON(w, map[string]string{"status": "started"})
+	app.runSequence(w, r, "start", "started")
 }
 
 func (app *App) handleStopSequence(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if !validSequenceID.MatchString(id) {
-		writeError(w, 400, "Invalid sequence ID")
-		return
-	}
-	if err := app.sequences.StopSequence(id); err != nil {
-		writeSeqExecError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusAccepted)
-	writeJSON(w, map[string]string{"status": "stopping"})
+	app.runSequence(w, r, "stop", "stopping")
 }
 
 func (app *App) handleRestartSequence(w http.ResponseWriter, r *http.Request) {
+	app.runSequence(w, r, "restart", "restarting")
+}
+
+// runSequence starts or queues a run. Query options, all off by default so
+// scripts and dashboards calling the API keep the plain behaviour:
+//   - chain=true also runs the sequences chained after it (ThenStart).
+//   - stopShared=true also stops containers another running sequence
+//     still uses; without it a stop leaves them running.
+func (app *App) runSequence(w http.ResponseWriter, r *http.Request, mode, status string) {
 	id := r.PathValue("id")
 	if !validSequenceID.MatchString(id) {
 		writeError(w, 400, "Invalid sequence ID")
 		return
 	}
-	if err := app.sequences.RestartSequence(id); err != nil {
+	q := r.URL.Query()
+	opts := RunOptions{
+		Chain:      q.Get("chain") == "true",
+		StopShared: q.Get("stopShared") == "true",
+	}
+	queued, err := app.sequences.Request(id, mode, opts)
+	if err != nil {
 		writeSeqExecError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
-	writeJSON(w, map[string]string{"status": "restarting"})
+	if queued {
+		writeJSON(w, map[string]string{"status": "queued"})
+		return
+	}
+	writeJSON(w, map[string]string{"status": status})
+}
+
+// handleSequenceRuns returns a sequence's finished runs, newest first.
+func (app *App) handleSequenceRuns(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !validSequenceID.MatchString(id) {
+		writeError(w, 400, "Invalid sequence ID")
+		return
+	}
+	runs, err := app.sequences.Runs(id)
+	if err != nil {
+		writeSeqExecError(w, err)
+		return
+	}
+	writeJSON(w, runs)
 }
 
 func (app *App) handleAbortSequence(w http.ResponseWriter, r *http.Request) {
-	if err := app.sequences.AbortExecution(); err != nil {
+	// Optional: the sequence the user meant to cancel. Without it the
+	// running sequence is cancelled, whichever it is.
+	seqID := r.URL.Query().Get("sequenceId")
+	if seqID != "" && !validSequenceID.MatchString(seqID) {
+		writeError(w, 400, "Invalid sequence ID")
+		return
+	}
+	if err := app.sequences.AbortExecution(seqID); err != nil {
 		// T76 exception: AbortExecution returns only ErrNotRunning — safe.
 		writeError(w, 409, err.Error())
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
 	writeJSON(w, map[string]string{"status": "aborting"})
+}
+
+func (app *App) handleSequenceQueue(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, app.sequences.Queue())
+}
+
+var validQueueID = regexp.MustCompile(`^q[0-9]{1,18}$`)
+
+func (app *App) handleDequeueSequence(w http.ResponseWriter, r *http.Request) {
+	qid := r.PathValue("qid")
+	if !validQueueID.MatchString(qid) {
+		writeError(w, 400, "Invalid queue ID")
+		return
+	}
+	if !app.sequences.Dequeue(qid) {
+		writeError(w, 404, "Not in the queue")
+		return
+	}
+	writeJSON(w, app.sequences.Queue())
 }
 
 func (app *App) handleSequenceStatus(w http.ResponseWriter, r *http.Request) {
@@ -2397,6 +2495,20 @@ func (app *App) handleSequencesSSE(w http.ResponseWriter, r *http.Request) {
 
 	ch := app.sequences.SubscribeSeq()
 	defer app.sequences.UnsubscribeSeq(ch)
+
+	// Always send the queue, also when empty: a reconnecting client may
+	// still show runs that are gone (a constat restart empties the queue).
+	{
+		data, err := json.Marshal(struct {
+			Type  string      `json:"type"`
+			Queue []QueuedRun `json:"queue"`
+		}{"seq-queue", app.sequences.Queue()})
+		if err == nil {
+			if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
+				return
+			}
+		}
+	}
 
 	// Send current execution state on connect (reconnection recovery)
 	// Include terminal states so reconnecting clients see the final result

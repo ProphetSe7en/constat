@@ -21,6 +21,7 @@ type ImageCleanupResult struct {
 	Mode            string    `json:"mode"`
 	ImagesFound     int       `json:"imagesFound"`
 	ImagesDeleted   int       `json:"imagesDeleted"`
+	ImagesKept      int       `json:"imagesKept"` // unused images the keep rules protected
 	VolumesDeleted  int       `json:"volumesDeleted"`
 	SpaceReclaimed  int64     `json:"spaceReclaimed"`
 	Error           string    `json:"error,omitempty"`
@@ -145,10 +146,14 @@ func (ic *ImageCleaner) runCleanup(ctx context.Context, orphans, unused, volumes
 				return
 			}
 			for _, img := range images {
-				if orphans && img.Status == "dangling" {
+				if (orphans || unused) && img.Status == "dangling" {
 					result.ImagesFound++
 					result.SpaceReclaimed += img.Size
 				} else if unused && img.Status == "unused" {
+					if img.Keep != "" {
+						result.ImagesKept++
+						continue
+					}
 					result.ImagesFound++
 					result.SpaceReclaimed += img.Size
 				}
@@ -169,15 +174,15 @@ func (ic *ImageCleaner) runCleanup(ctx context.Context, orphans, unused, volumes
 				}
 			}
 		}
-		log.Printf("Cleanup [dry-run]: %d images, %d volumes would be removed, %s reclaimable (%s)",
-			result.ImagesFound, result.VolumesDeleted, formatBytesGo(result.SpaceReclaimed), mode)
+		log.Printf("Cleanup [dry-run]: %d images, %d volumes would be removed, %s reclaimable, %d unused images kept (%s)",
+			result.ImagesFound, result.VolumesDeleted, formatBytesGo(result.SpaceReclaimed), result.ImagesKept, mode)
 		ic.setLastResult(result)
 		ic.sendCleanupDiscord(result)
 		return
 	}
 
-	// Prune orphan images (dangling)
-	if orphans {
+	// Prune orphan images (dangling); the unused pass includes them
+	if orphans || unused {
 		pruneFilters := filters.NewArgs()
 		pruneFilters.Add("dangling", "true")
 		report, err := ic.docker.ImagesPrune(cleanupCtx, pruneFilters)
@@ -190,19 +195,16 @@ func (ic *ImageCleaner) runCleanup(ctx context.Context, orphans, unused, volumes
 		result.ImagesDeleted += len(report.ImagesDeleted)
 		result.SpaceReclaimed += int64(report.SpaceReclaimed)
 	}
-	// Prune unused images (tagged but unreferenced)
+	// Remove unused tagged images, except the ones the keep rules protect
 	if unused {
-		pruneFilters := filters.NewArgs()
-		pruneFilters.Add("dangling", "false")
-		report, err := ic.docker.ImagesPrune(cleanupCtx, pruneFilters)
+		res, err := ic.app.removeUnusedImages(cleanupCtx, false)
+		result.ImagesDeleted += res.removed
+		result.ImagesKept = res.kept
+		result.SpaceReclaimed += res.bytes
 		if err != nil {
-			result.Error = fmt.Sprintf("unused prune: %v", err)
-			log.Printf("Cleanup: error pruning unused images: %v", err)
-			ic.setLastResult(result)
-			return
+			result.Error = fmt.Sprintf("unused images: %v", err)
+			log.Printf("Cleanup: error removing unused images: %v", err)
 		}
-		result.ImagesDeleted += len(report.ImagesDeleted)
-		result.SpaceReclaimed += int64(report.SpaceReclaimed)
 	}
 	// Prune unused volumes
 	if volumes {
@@ -216,8 +218,8 @@ func (ic *ImageCleaner) runCleanup(ctx context.Context, orphans, unused, volumes
 		result.VolumesDeleted = len(report.VolumesDeleted)
 		result.SpaceReclaimed += int64(report.SpaceReclaimed)
 	}
-	log.Printf("Cleanup: %d images, %d volumes removed, %s reclaimed (%s)",
-		result.ImagesDeleted, result.VolumesDeleted, formatBytesGo(result.SpaceReclaimed), mode)
+	log.Printf("Cleanup: %d images, %d volumes removed, %s reclaimed, %d unused images kept (%s)",
+		result.ImagesDeleted, result.VolumesDeleted, formatBytesGo(result.SpaceReclaimed), result.ImagesKept, mode)
 
 	ic.setLastResult(result)
 	ic.sendCleanupDiscord(result)
@@ -277,6 +279,9 @@ func (ic *ImageCleaner) sendCleanupDiscord(result *ImageCleanupResult) {
 			description = "Nothing to clean up"
 		} else {
 			description = "Would remove: " + strings.Join(parts, ", ")
+		}
+		if result.ImagesKept > 0 {
+			description += fmt.Sprintf("\nKept %d unused images (keep list, local builds or too new)", result.ImagesKept)
 		}
 	} else if result.Error != "" {
 		title = "Scheduled Cleanup Failed"

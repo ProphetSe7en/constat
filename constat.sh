@@ -72,9 +72,6 @@ fi
 # GLOBALS
 #=============================================================================
 declare -a EVENT_BUFFER=()
-declare -A RESTART_TIMES=()
-declare -A RESTART_COUNTS=()
-declare -A HEALTHY_SINCE=()
 declare -A UNHEALTHY_CONTAINERS=()
 declare -A RECENTLY_STARTED=()
 declare -a MEM_RULE_NAME=()
@@ -83,6 +80,8 @@ declare -a MEM_RULE_ACTION=()
 declare -a MEM_RULE_DURATION=()
 declare -a MEM_RULE_MAX_TRIGGERS=()
 declare -a MEM_RULE_MAX_WINDOW=()
+declare -a MEM_RULE_METRIC=()
+MEM_USAGE_FILE="/tmp/constat-mem.tsv"  # written by the web UI's stats collector
 declare -A MEM_EXCEEDED_SINCE=()
 declare -A MEM_LAST_ACTION=()
 declare -A MEM_TRIGGER_TIMES=()
@@ -130,96 +129,20 @@ should_exclude() {
     return 1
 }
 
-check_restart_cooldown() {
+# Auto-restart itself is done by the Go web UI (RestartManager). The script
+# only needs to know whether a container has it switched on, to label the
+# unhealthy line in the Discord health batch.
+auto_restart_on() {
     local name="$1"
-    local now
-    now=$(date +%s)
-
-    # Cooldown: minimum seconds between restarts
-    local last=${RESTART_TIMES[$name]:-0}
-    if [ "$last" -gt 0 ]; then
-        local elapsed=$((now - last))
-        if [ "$elapsed" -lt "$RESTART_COOLDOWN" ]; then
-            log "WARN: $name restart skipped — ${elapsed}s since last restart (cooldown ${RESTART_COOLDOWN}s)"
-            return 1
-        fi
-    fi
-
-    # Max restarts: if reached, stop container instead of restarting
-    local count=${RESTART_COUNTS[$name]:-0}
-    if [ "$MAX_RESTARTS" -gt 0 ] && [ "$count" -ge "$MAX_RESTARTS" ]; then
-        log "WARN: $name hit max restarts ($MAX_RESTARTS) without recovery — stopping container"
-        docker stop "$name" > /dev/null 2>&1 &
-        RESTART_COUNTS[$name]=0
-        unset 'RESTART_TIMES[$name]'
-        # Notify via Discord
-        send_discord "$DISCORD_WEBHOOK_HEALTH" \
-            "⚠ $BOT_NAME: Health Escalation" \
-            "Container stopped" \
-            '```'"$name stopped after $MAX_RESTARTS unhealthy restarts without recovery"'```' \
-            "$COLOR_DIED"
-        log "Discord: Health Escalation — $name stopped"
-        send_gotify "$BOT_NAME: Health Escalation" "**$name** stopped after $MAX_RESTARTS unhealthy restarts without recovery" 8
-        emit_ui_event "$name" "health" "stopped" "Stopped after $MAX_RESTARTS unhealthy restarts without recovery"
-        return 1
-    fi
-
-    return 0
-}
-
-can_restart() {
-    local name="$1"
-    # Check exclude list
     should_exclude "$name" && return 1
-    # Check label
     local label
     label=$(docker inspect --format '{{index .Config.Labels "'"$RESTART_LABEL"'"}}' "$name" 2>/dev/null)
     [ "$label" != "true" ] && return 1
-
-    # Check UI restart override
     local disabled_file="/config/restart_disabled.json"
     if [ -f "$disabled_file" ] && command -v jq > /dev/null 2>&1; then
-        if jq -e --arg n "$name" 'index($n) != null' "$disabled_file" > /dev/null 2>&1; then
-            log "$name restart disabled via UI override"
-            return 1
-        fi
+        jq -e --arg n "$name" 'index($n) != null' "$disabled_file" > /dev/null 2>&1 && return 1
     fi
-
-    check_restart_cooldown "$name"
-}
-
-do_restart() {
-    local name="$1"
-    local now
-    now=$(date +%s)
-
-    RESTART_TIMES[$name]=$now
-    RESTART_COUNTS[$name]=$(( ${RESTART_COUNTS[$name]:-0} + 1 ))
-    log "Restarting $name (health auto-restart, attempt ${RESTART_COUNTS[$name]}/$MAX_RESTARTS)"
-    docker restart "$name" > /dev/null 2>&1 &
-}
-
-#=============================================================================
-# UNHEALTHY RECHECK
-#=============================================================================
-# Docker only sends health_status:unhealthy once per state change.
-# After a skipped restart (cooldown), we must re-check periodically
-# to retry once cooldown expires.
-
-unhealthy_recheck() {
-    [ ${#UNHEALTHY_CONTAINERS[@]} -eq 0 ] && return 0
-
-    for name in "${!UNHEALTHY_CONTAINERS[@]}"; do
-        # Only recheck containers that have a pending restart (last attempt was skipped)
-        [ -z "${RESTART_TIMES[$name]}" ] && continue
-
-        if can_restart "$name"; then
-            do_restart "$name"
-            EVENT_BUFFER+=("health|Unhealthy|$COLOR_UNHEALTHY|$name unhealthy (restarting)")
-            log "EVENT: $name unhealthy recheck — restarting (attempt ${RESTART_COUNTS[$name]}/$MAX_RESTARTS)"
-            reset_timer
-        fi
-    done
+    return 0
 }
 
 #=============================================================================
@@ -368,6 +291,11 @@ reset_mem_timers_for() {
     done
 }
 
+# mem_metric_label IDX: words for what rule IDX measures.
+mem_metric_label() {
+    if [ "${MEM_RULE_METRIC[$1]}" = "process" ]; then echo "process memory"; else echo "total memory"; fi
+}
+
 parse_memory_watch() {
     MEM_RULE_NAME=()
     MEM_RULE_LIMIT=()
@@ -375,12 +303,13 @@ parse_memory_watch() {
     MEM_RULE_DURATION=()
     MEM_RULE_MAX_TRIGGERS=()
     MEM_RULE_MAX_WINDOW=()
+    MEM_RULE_METRIC=()
 
     [ ${#MEMORY_WATCH[@]} -eq 0 ] && return 0
 
     local idx=0
     for entry in "${MEMORY_WATCH[@]}"; do
-        IFS=':' read -r name limit action duration max_triggers max_window <<< "$entry"
+        IFS=':' read -r name limit action duration max_triggers max_window metric <<< "$entry"
         if [ -z "$name" ] || [ -z "$limit" ] || [ -z "$action" ]; then
             log "WARN: Invalid MEMORY_WATCH entry: $entry"
             continue
@@ -399,8 +328,16 @@ parse_memory_watch() {
         MEM_RULE_DURATION[$idx]=${duration:-$MEMORY_DEFAULT_DURATION}
         MEM_RULE_MAX_TRIGGERS[$idx]=${max_triggers:-0}
         MEM_RULE_MAX_WINDOW[$idx]=${max_window:-24h}
+        # process = what the container's processes hold (anon + shmem);
+        # total = as docker stats shows. Rules without the field are total.
+        case "$metric" in
+            process) MEM_RULE_METRIC[$idx]="process" ;;
+            ""|total) MEM_RULE_METRIC[$idx]="total" ;;
+            *) log "WARN: Invalid metric '$metric' for $name (must be process or total), using total"
+               MEM_RULE_METRIC[$idx]="total" ;;
+        esac
 
-        local rule_info="$name, limit $(format_mem "$limit_bytes"), action $action, duration ${MEM_RULE_DURATION[$idx]}s"
+        local rule_info="$name, limit $(format_mem "$limit_bytes") $(mem_metric_label "$idx"), action $action, duration ${MEM_RULE_DURATION[$idx]}s"
         if [ "${MEM_RULE_MAX_TRIGGERS[$idx]}" -gt 0 ] 2>/dev/null; then
             rule_info+=", stop after ${MEM_RULE_MAX_TRIGGERS[$idx]} triggers in ${MEM_RULE_MAX_WINDOW[$idx]}"
         fi
@@ -421,6 +358,7 @@ reload_memory_config() {
     local -a OLD_RULE_LIMIT=("${MEM_RULE_LIMIT[@]}")
     local -a OLD_RULE_ACTION=("${MEM_RULE_ACTION[@]}")
     local -a OLD_RULE_DURATION=("${MEM_RULE_DURATION[@]}")
+    local -a OLD_RULE_METRIC=("${MEM_RULE_METRIC[@]}")
 
     # Re-source config
     source "$CONFIG_FILE"
@@ -440,7 +378,8 @@ reload_memory_config() {
             if [ "${MEM_RULE_NAME[$new_idx]}" = "${OLD_RULE_NAME[$old_idx]}" ] &&
                [ "${MEM_RULE_LIMIT[$new_idx]}" = "${OLD_RULE_LIMIT[$old_idx]}" ] &&
                [ "${MEM_RULE_ACTION[$new_idx]}" = "${OLD_RULE_ACTION[$old_idx]}" ] &&
-               [ "${MEM_RULE_DURATION[$new_idx]}" = "${OLD_RULE_DURATION[$old_idx]}" ]; then
+               [ "${MEM_RULE_DURATION[$new_idx]}" = "${OLD_RULE_DURATION[$old_idx]}" ] &&
+               [ "${MEM_RULE_METRIC[$new_idx]}" = "${OLD_RULE_METRIC[$old_idx]}" ]; then
                 # Rule unchanged — migrate timers from old index to new index
                 local old_key="rule_${old_idx}" new_key="rule_${new_idx}"
                 if [ -n "${MEM_EXCEEDED_SINCE[$old_key]+x}" ]; then
@@ -481,20 +420,33 @@ memory_check() {
     fi
     LAST_MEM_POLL=$now
 
-    # Single docker stats call for all containers (5s timeout)
-    local stats_output
-    stats_output=$(timeout 5 docker stats --no-stream --format '{{.Name}}\t{{.MemUsage}}' 2>/dev/null) || {
-        log "WARN: docker stats timed out or failed"
-        return 0
-    }
-
-    # Build usage map: container name → bytes
-    local -A usage_map=()
-    while IFS=$'\t' read -r cname memusage; do
-        [ -z "$cname" ] && continue
-        local usage_str="${memusage%% / *}"
-        usage_map[$cname]=$(parse_docker_mem "$usage_str")
-    done <<< "$stats_output"
+    # Usage maps: container name → bytes. total = as docker stats shows;
+    # process = anon + shmem. The web UI's stats collector writes both
+    # every 15 s. If that file is missing or stale, fall back to one
+    # docker stats call, which only gives the total.
+    local -A usage_total=() usage_process=()
+    local have_process=false file_mtime
+    file_mtime=$(stat -c %Y "$MEM_USAGE_FILE" 2>/dev/null || echo 0)
+    if [ $((now - file_mtime)) -le 60 ]; then
+        local cname total process
+        while IFS=$'\t' read -r cname total process; do
+            [ -z "$cname" ] && continue
+            usage_total[$cname]=$total
+            usage_process[$cname]=$process
+        done < "$MEM_USAGE_FILE"
+        have_process=true
+    else
+        local stats_output
+        stats_output=$(timeout 5 docker stats --no-stream --format '{{.Name}}\t{{.MemUsage}}' 2>/dev/null) || {
+            log "WARN: docker stats timed out or failed"
+            return 0
+        }
+        while IFS=$'\t' read -r cname memusage; do
+            [ -z "$cname" ] && continue
+            local usage_str="${memusage%% / *}"
+            usage_total[$cname]=$(parse_docker_mem "$usage_str")
+        done <<< "$stats_output"
+    fi
 
     # Iterate all rules by index
     local idx
@@ -504,8 +456,20 @@ memory_check() {
         local duration=${MEM_RULE_DURATION[$idx]}
         local rule_key="rule_${idx}"
 
+        if [ "${MEM_RULE_METRIC[$idx]}" = "process" ] && [ "$have_process" != "true" ]; then
+            # No process figure this round (web UI not writing yet):
+            # leave the rule and its timer as they are.
+            continue
+        fi
+        local present=false usage_bytes=0
+        if [ "${MEM_RULE_METRIC[$idx]}" = "process" ]; then
+            [ -n "${usage_process[$name]+x}" ] && present=true && usage_bytes=${usage_process[$name]}
+        else
+            [ -n "${usage_total[$name]+x}" ] && present=true && usage_bytes=${usage_total[$name]}
+        fi
+
         # Check if container exists in stats
-        if [ -z "${usage_map[$name]+x}" ]; then
+        if [ "$present" != "true" ]; then
             # Container not running — reset timer if set
             if [ -n "${MEM_EXCEEDED_SINCE[$rule_key]}" ]; then
                 log "MEMORY: Rule $idx ($name) — container absent from stats (stopped?), timer reset"
@@ -514,13 +478,11 @@ memory_check() {
             continue
         fi
 
-        local usage_bytes=${usage_map[$name]}
-
         if [ "$usage_bytes" -ge "$limit_bytes" ]; then
             # Over threshold — mark first time if not already marked
             if [ -z "${MEM_EXCEEDED_SINCE[$rule_key]}" ]; then
                 MEM_EXCEEDED_SINCE[$rule_key]=$now
-                log "MEMORY: Rule $idx ($name) exceeded threshold — $(format_mem "$usage_bytes") / $(format_mem "$limit_bytes")"
+                log "MEMORY: Rule $idx ($name) exceeded threshold — $(format_mem "$usage_bytes") $(mem_metric_label "$idx") / $(format_mem "$limit_bytes")"
             fi
 
             local exceeded_since=${MEM_EXCEEDED_SINCE[$rule_key]}
@@ -540,7 +502,7 @@ memory_check() {
                 local exceeded_since=${MEM_EXCEEDED_SINCE[$rule_key]}
                 local elapsed=$((now - exceeded_since))
                 local usage_fmt limit_fmt
-                usage_fmt=$(format_mem "$usage_bytes")
+                usage_fmt="$(format_mem "$usage_bytes") $(mem_metric_label "$idx")"
                 limit_fmt=$(format_mem "$limit_bytes")
                 log "MEMORY: Rule $idx ($name) dropped below threshold — $usage_fmt / $limit_fmt after $(format_duration "$elapsed"), timer reset"
                 # Only send recovery if we actually fired at least one action
@@ -589,7 +551,7 @@ memory_action_rule() {
     local max_triggers=${MEM_RULE_MAX_TRIGGERS[$idx]:-0}
     local max_window="${MEM_RULE_MAX_WINDOW[$idx]:-24h}"
     local usage_fmt limit_fmt
-    usage_fmt=$(format_mem "$usage")
+    usage_fmt="$(format_mem "$usage") $(mem_metric_label "$idx")"
     limit_fmt=$(format_mem "$limit")
 
     if [ "$action" = "restart" ]; then
@@ -955,7 +917,6 @@ while $RUNNING; do
             LAST_SUMMARY=$now_s
         fi
         memory_check
-        unhealthy_recheck
         network_parent_check
         continue
     }; do
@@ -966,7 +927,6 @@ while $RUNNING; do
             LAST_SUMMARY=$now_s
         fi
         memory_check
-        unhealthy_recheck
         network_parent_check
 
         # Parse event
@@ -1062,20 +1022,9 @@ while $RUNNING; do
                 ;;
             "health_status: unhealthy")
                 UNHEALTHY_CONTAINERS[$name]=1
-                # If container was healthy long enough, reset restart counter
-                if [ -n "${HEALTHY_SINCE[$name]}" ]; then
-                    local healthy_elapsed=$(( $(date +%s) - ${HEALTHY_SINCE[$name]} ))
-                    if [ "$healthy_elapsed" -ge "$RESTART_COOLDOWN" ]; then
-                        RESTART_COUNTS[$name]=0
-                        unset 'RESTART_TIMES[$name]'
-                        log "EVENT: $name was healthy for ${healthy_elapsed}s — restart counter reset"
-                    fi
-                    unset 'HEALTHY_SINCE[$name]'
-                fi
                 restart_info=""
-                if can_restart "$name"; then
-                    do_restart "$name"
-                    restart_info=" (restarting)"
+                if auto_restart_on "$name"; then
+                    restart_info=" (auto-restart)"
                 fi
                 EVENT_BUFFER+=("health|Unhealthy|$COLOR_UNHEALTHY|$name healthy → unhealthy${restart_info}")
                 log "EVENT: $name unhealthy${restart_info} ($image)"
@@ -1085,8 +1034,6 @@ while $RUNNING; do
                 if [ "${UNHEALTHY_CONTAINERS[$name]}" = "1" ]; then
                     # Was unhealthy — this is a real recovery
                     unset 'UNHEALTHY_CONTAINERS[$name]'
-                    # Mark recovery time — counter resets after sustained healthy period
-                    HEALTHY_SINCE[$name]=$(date +%s)
                     EVENT_BUFFER+=("health|Recovered|$COLOR_RECOVERED|$name unhealthy → healthy")
                     log "EVENT: $name recovered ($image)"
                 elif [ -n "${RECENTLY_STARTED[$name]}" ]; then

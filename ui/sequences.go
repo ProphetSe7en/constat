@@ -19,11 +19,19 @@ import (
 // Sentinel errors for typed error checking in handlers
 var (
 	ErrAlreadyRunning = errors.New("another sequence is already running")
+	// errCascadeQueued: an automatic reaction arrived during another run
+	// and waits in the queue.
+	errCascadeQueued = errors.New("queued after the current run")
+	ErrQueueFull      = errors.New("the queue is full")
+	ErrAlreadyQueued  = errors.New("this sequence is already queued for that action")
+	ErrChainLoop      = errors.New("that chain would loop back to this sequence")
+	ErrChainTarget    = errors.New("the sequence to start next does not exist")
 	ErrSeqNotFound    = errors.New("sequence not found")
 	ErrNotRunning     = errors.New("no sequence is running")
 )
 
-const sequencesPath = "/config/sequences.json"
+// sequencesPath is a var so tests can point it at a temp dir.
+var sequencesPath = "/config/sequences.json"
 
 // reservedSlugs are IDs that conflict with API routes
 var reservedSlugs = map[string]bool{
@@ -31,18 +39,27 @@ var reservedSlugs = map[string]bool{
 	"start": true, "stop": true, "restart": true,
 }
 
-// Sequence is a saved ordered list of container start/stop steps
+// Sequence is a saved, ordered list of stages of containers.
+//
+// Stages is the stored form (schema v2, see sequence_model.go). Steps is the
+// v1 form: read from old files and still accepted in API bodies, then
+// converted to Stages; it is never written to disk or returned.
+//
+// The trigger fields keep their v1 JSON names. "Required" in them now means
+// a Critical stage item.
 type Sequence struct {
-	ID          string    `json:"id"`
-	Name        string    `json:"name"`
-	Description string    `json:"description,omitempty"`
-	Icon        string    `json:"icon,omitempty"`
-	Steps       []SeqStep `json:"steps"`
-	LastRun     string    `json:"lastRun,omitempty"`
-	LastResult  string    `json:"lastResult,omitempty"`
-	// OnRequiredFailure controls what happens when one of the Required
-	// steps' container is reported by the auto-restart manager as
-	// exhausted (MaxRestarts attempts in RestartCooldown, gave up).
+	ID            string    `json:"id"`
+	Name          string    `json:"name"`
+	Description   string    `json:"description,omitempty"`
+	Icon          string    `json:"icon,omitempty"`
+	SchemaVersion int       `json:"schemaVersion,omitempty"`
+	Stages        []Stage   `json:"stages,omitempty"`
+	Steps         []SeqStep `json:"steps,omitempty"`
+	LastRun       string    `json:"lastRun,omitempty"`
+	LastResult    string    `json:"lastResult,omitempty"`
+	// OnRequiredFailure controls what happens when one of the Critical
+	// items' container goes down for longer than the failure delay, or is
+	// reported by the auto-restart manager as exhausted.
 	// "" / "none" = do nothing. "stop" = run StopSequence on this sequence.
 	OnRequiredFailure string `json:"onRequiredFailure,omitempty"`
 	// OnRequiredFailureDelaySeconds is how many seconds we wait after a
@@ -58,9 +75,46 @@ type Sequence struct {
 	// to healthy within budget). "" / "none" = do nothing. "restart" =
 	// run RestartSequence on this sequence.
 	OnRequiredRecovery string `json:"onRequiredRecovery,omitempty"`
+	// ThenStart is the ID of the sequence that follows this one in a fixed
+	// chain. A manual start runs the chain forward through the queue, a
+	// stop runs it in reverse (the last sequence first). Loops are refused.
+	ThenStart string `json:"thenStart,omitempty"`
+	// OnChainFailure is what a chain run does when this sequence fails to
+	// start (a critical item did not come up):
+	//   - "" (stop): the rest of the chain is not started.
+	//   - "continue": the chain goes on with the next sequence.
+	//   - "retry": run this sequence again, up to ChainRetries more times
+	//     with ChainRetryDelaySeconds between, then stop the chain. A new
+	//     attempt skips containers that already run, so it picks up from
+	//     the stage that failed.
+	// Only applies to starts in a chain run; stops always go on.
+	OnChainFailure         string `json:"onChainFailure,omitempty"`
+	ChainRetries           int    `json:"chainRetries,omitempty"`
+	ChainRetryDelaySeconds int    `json:"chainRetryDelaySeconds,omitempty"`
+	// Notify: when a finished run sends a Discord/Gotify message.
+	// "" = never, "failure" = when it fails, "always" = every run.
+	// A run cancelled by hand never notifies.
+	Notify string `json:"notify,omitempty"`
 }
 
-// SeqStep is a single container in a sequence.
+const (
+	notifyNever   = ""
+	notifyFailure = "failure"
+	notifyAlways  = "always"
+)
+
+const (
+	chainFailStop     = ""
+	chainFailContinue = "continue"
+	chainFailRetry    = "retry"
+
+	defaultChainRetries = 3
+	maxChainRetries     = 10
+	maxChainRetryDelay  = 600 // 0 (the default) retries at once
+)
+
+// SeqStep is a single container in a v1 sequence. Kept for reading old
+// files and old API bodies; see sequence_model.go.
 //
 // Required vs SkipRequired:
 //   - Required = "this step is a checkpoint AND a dependency for everything
@@ -109,40 +163,106 @@ type SeqExecution struct {
 	// cascade mode's stop→restart cascade) so the UI groups all events
 	// from one logical run under a single expandable parent.
 	RunID string `json:"runId,omitempty"`
+	// ChainID is set when the run is part of a chain run (ThenStart); every
+	// run of that chain shares it.
+	ChainID string `json:"chainId,omitempty"`
+	// Attempt and MaxAttempts count tries when OnChainFailure is "retry".
+	Attempt     int `json:"attempt,omitempty"`
+	MaxAttempts int `json:"maxAttempts,omitempty"`
+	// ChainStopped is set on a failed run whose failure stopped the rest
+	// of its chain.
+	ChainStopped bool `json:"chainStopped,omitempty"`
+	// StopShared: stop every item, also ones another sequence still uses.
+	// Off by default: a stop leaves those running (step status "kept").
+	StopShared bool `json:"stopShared,omitempty"`
+	// Trigger: "manual", or "auto: <container> went down / came back up".
+	Trigger string `json:"trigger,omitempty"`
+	// runStartedAt is when the whole run began; StartedAt restarts with
+	// each phase of a restart. stopSteps keeps the stop half of a restart
+	// for the run history. cascade marks an automatic dependents-only run.
+	runStartedAt time.Time
+	stopSteps    []SeqStepState
+	cascade      bool
+	// chainPolicy is the sequence's OnChainFailure when the run began.
+	chainPolicy string
 }
 
 // SeqStepState is the runtime state of a single step
 type SeqStepState struct {
 	Container string  `json:"container"`
-	Required  bool    `json:"required"`
-	Status    string  `json:"status"` // waiting, starting, stopping, delaying, done, failed, skipped
+	Stage     int     `json:"stage"` // 0-based stage index in the run's sequence; a cascade run counts from its first dependent stage
+	Required  bool    `json:"required"` // the item is Critical
+	Status    string  `json:"status"` // waiting, starting, stopping, delaying, done, failed, skipped, kept
 	Elapsed   float64 `json:"elapsed,omitempty"`
 	Log       string  `json:"log,omitempty"`
 }
 
 // SeqEvent is the SSE payload for sequence updates
 type SeqEvent struct {
-	Type string       `json:"type"` // seq-update, seq-complete, seq-failed, seq-aborted
+	Type string       `json:"type"` // seq-update, seq-complete, seq-failed, seq-aborted, seq-queue
 	Data SeqExecution `json:"data"`
+	// Queue is set on seq-queue events only: the runs waiting to start.
+	Queue []QueuedRun `json:"queue,omitempty"`
+}
+
+// QueuedRun is a manual run that waits for the current run to finish.
+// The queue lives in memory only: a constat restart empties it.
+type QueuedRun struct {
+	ID         string    `json:"id"`
+	SequenceID string    `json:"sequenceId"`
+	Mode       string    `json:"mode"` // start, stop, restart
+	QueuedAt   time.Time `json:"queuedAt"`
+	ChainID    string    `json:"chainId,omitempty"` // set for runs of a chain run
+	StopShared bool      `json:"stopShared,omitempty"`
+	// TriggerContainer is set for a queued automatic reaction: the
+	// critical container whose going down or coming back started it.
+	TriggerContainer string `json:"triggerContainer,omitempty"`
+	Trigger          string `json:"trigger,omitempty"`
+}
+
+// maxQueuedRuns caps the queue; more than this is a mistake, not a plan.
+const maxQueuedRuns = 20
+
+// seqDocker is the part of the Docker client the executor uses, so tests can
+// run sequences against a fake.
+type seqDocker interface {
+	ContainerList(ctx context.Context, options container.ListOptions) ([]container.Summary, error)
+	ContainerInspect(ctx context.Context, containerID string) (container.InspectResponse, error)
+	ContainerStart(ctx context.Context, containerID string, options container.StartOptions) error
+	ContainerStop(ctx context.Context, containerID string, options container.StopOptions) error
 }
 
 // SequenceExecutor manages sequences: CRUD, execution, and SSE broadcasting
 type SequenceExecutor struct {
 	mu          sync.RWMutex
-	docker      *client.Client
+	docker      seqDocker
 	sequences   []Sequence
 	execution   *SeqExecution
 	cancelExec  context.CancelFunc
+	queue       []QueuedRun // manual runs waiting for the current one; guarded by mu
+	queueSeq    int         // counter for QueuedRun IDs; guarded by mu
+	chainSeq    int         // counter for chain run IDs; guarded by mu
+	// draining is set when a run has finished and the queue is about to
+	// start its next run. Counts as busy, so nothing jumps the queue in
+	// between. Guarded by mu.
+	draining bool
+	// runs is the finished-run history per sequence, newest first.
+	// Guarded by mu; saved with the sequences.
+	runs        map[string][]SeqRunRecord
 	subscribers map[chan SeqEvent]struct{}
 	subMu       sync.Mutex
-	saveCh      chan struct{} // debounced save channel
-	done        chan struct{} // closed by Close(); requestSave selects on this to avoid send-on-closed-channel panic
-	closeOnce   sync.Once     // guards close(saveCh) + close(done) against double-close
+	saveCh      chan struct{} // debounced save channel; never closed
+	done        chan struct{} // closed by Close(); stops saveLoop and makes requestSave a no-op
+	loopDone    chan struct{} // closed when saveLoop has exited
+	closeOnce   sync.Once     // guards close(done) against double-close
 	// Auto-restart wiring. WireRestartManager populates these and starts
 	// the event loop that drives OnRequiredFailure/OnRequiredRecovery
 	// reactions. Both are nil until WireRestartManager is called, so the
 	// executor keeps working in tests + headless contexts.
 	restartManager *RestartManager
+	// notifier sends the message for a finished run when the sequence
+	// asks for one. Nil in tests unless a test sets it.
+	notifier func(Sequence, SeqRunRecord)
 	// events is the shared EventBuffer the executor emits sequence-run
 	// lifecycle + per-step events into. Set during WireRestartManager so
 	// they appear in the same Events feed as Docker state events. Nil in
@@ -185,63 +305,65 @@ const (
 
 // NewSequenceExecutor creates and initializes a sequence executor
 func NewSequenceExecutor(docker *client.Client) *SequenceExecutor {
+	return newSequenceExecutor(docker)
+}
+
+func newSequenceExecutor(docker seqDocker) *SequenceExecutor {
 	se := &SequenceExecutor{
 		docker:         docker,
 		sequences:      []Sequence{},
 		subscribers:    make(map[chan SeqEvent]struct{}),
 		saveCh:         make(chan struct{}, 1),
 		done:           make(chan struct{}),
+		loopDone:       make(chan struct{}),
 		failureSeenAt:  make(map[string]time.Time),
 		pendingFailure: make(map[string]*time.Timer),
 	}
 	se.loadFromDisk()
+	se.loadRuns()
 	go se.saveLoop()
 	return se
 }
 
-// saveLoop serializes all disk writes through a single goroutine
+// saveLoop serializes all disk writes through a single goroutine. It exits
+// when done is closed; Close then writes the final state itself.
 func (se *SequenceExecutor) saveLoop() {
-	for range se.saveCh {
-		se.doSaveToDisk()
+	defer close(se.loopDone)
+	for {
+		select {
+		case <-se.done:
+			return
+		case <-se.saveCh:
+			se.doSaveToDisk()
+		}
 	}
 }
 
 // requestSave signals the save loop (non-blocking, coalesces rapid saves).
-// Silently no-ops after Close() — an in-flight HTTP handler calling
-// requestSave between Close() and server.Shutdown would otherwise send on a
-// closed channel and panic the whole process.
-//
-// Uses the done channel (not an atomic.Bool) so the close-vs-send check is
-// race-free: `<-done` becomes observable atomically with any subsequent
-// close(saveCh), so the `select` can never observe done-still-open AND
-// send-on-closed-saveCh in the same scheduling slot. An atomic.Bool check
-// followed by a send has a sub-microsecond window where Close() can run
-// between the two instructions.
+// saveCh is never closed, so a send can't panic; after Close() the loop is
+// gone and the buffered signal is simply dropped (Close already wrote the
+// final state).
 func (se *SequenceExecutor) requestSave() {
 	select {
 	case <-se.done:
 		return // shut down
-	default:
-	}
-	select {
-	case <-se.done:
-		return
 	case se.saveCh <- struct{}{}:
 	default:
 		// save already pending
 	}
 }
 
-// Close shuts down the save loop and does a final flush to disk. Idempotent
-// via sync.Once — main.go calls this during shutdown; tests may call it
-// again during cleanup.
+// Close stops the save loop and does a final flush to disk. Idempotent via
+// sync.Once: main.go calls this during shutdown; tests may call it again
+// during cleanup.
 //
-// Order matters: close(done) FIRST so any in-flight requestSave sees it
-// and bails out; close(saveCh) second to let saveLoop drain and exit.
+// It waits for saveLoop to exit before the final write, so two writers never
+// race on the temp file. (An earlier version closed saveCh here, which could
+// panic a concurrent requestSave with send-on-closed-channel.)
 func (se *SequenceExecutor) Close() {
 	se.closeOnce.Do(func() {
 		close(se.done)
-		close(se.saveCh)
+		<-se.loopDone
 		se.doSaveToDisk()
 		// Stop any pending-failure timers so they don't fire after
 		// shutdown and reach a half-torn-down executor.
@@ -320,18 +442,44 @@ func (se *SequenceExecutor) restartEventLoop(ch chan Event) {
 			switch e.Type {
 			case "restart":
 				if e.Action == "auto-restart-exhausted" {
+					// The manager stops the container as it gives up, and
+					// that stop arms the debounce timer too. Drop the
+					// timer: this reaction is the one for this failure.
+					se.dropPendingFailure(e.Container)
+					// With a zero debounce that stop may already have
+					// fired the reaction; then this is the same failure.
+					if se.failureRecorded(e.Container) {
+						continue
+					}
 					// Mark failure as well so a later manual start
 					// (after the user fixes the underlying problem)
-					// fires the recovery trigger via the state path.
+					// fires the recovery trigger via the state path, and
+					// further down events don't fire it again.
 					se.markFailure(e.Container)
 					se.dispatchTrigger(e.Container, "failure")
 				}
 			case "state":
-				if se.isSuppressed(e.Container) || !se.hasRequiredMatch(e.Container) {
+				if !se.hasRequiredMatch(e.Container) {
+					continue
+				}
+				if se.isSuppressed(e.Container) {
+					// A sequence run is handling it. When it comes up,
+					// forget any earlier failure, so the next real one
+					// is noticed.
+					if e.Action == "started" {
+						se.dropPendingFailure(e.Container)
+						se.clearFailure(e.Container)
+					}
 					continue
 				}
 				switch e.Action {
 				case "died", "stopped", "restarted":
+					// The failure reaction for this outage already ran
+					// (debounce fired, or auto-restart gave up): wait for
+					// the container to come back before arming again.
+					if se.failureRecorded(e.Container) {
+						continue
+					}
 					// Arm the failure debounce timer. If state/started
 					// arrives within stateDebounceWindow we cancel it
 					// (and fire recovery instead — see below). If not,
@@ -368,14 +516,13 @@ func (se *SequenceExecutor) restartEventLoop(ch chan Event) {
 func (se *SequenceExecutor) hasRequiredMatch(name string) bool {
 	se.mu.RLock()
 	defer se.mu.RUnlock()
-	for _, s := range se.sequences {
+	for i := range se.sequences {
+		s := &se.sequences[i]
 		if s.OnRequiredFailure == "" && s.OnRequiredRecovery == "" {
 			continue
 		}
-		for _, step := range s.Steps {
-			if step.Container == name && step.Required {
-				return true
-			}
+		if _, _, ok := findCritical(s, name); ok {
+			return true
 		}
 	}
 	return false
@@ -419,24 +566,21 @@ func (se *SequenceExecutor) failureDebounceFor(container string) time.Duration {
 	defer se.mu.RUnlock()
 	shortest := stateDebounceWindow
 	found := false
-	for _, s := range se.sequences {
+	for i := range se.sequences {
+		s := &se.sequences[i]
 		if s.OnRequiredFailure != "stop" {
 			continue
 		}
-		for _, step := range s.Steps {
-			if step.Container == container && step.Required {
-				var d time.Duration
-				if s.OnRequiredFailureDelaySeconds != nil {
-					d = time.Duration(*s.OnRequiredFailureDelaySeconds) * time.Second
-				} else {
-					d = stateDebounceWindow
-				}
-				if !found || d < shortest {
-					shortest = d
-					found = true
-				}
-				break
-			}
+		if _, _, ok := findCritical(s, container); !ok {
+			continue
+		}
+		d := stateDebounceWindow
+		if s.OnRequiredFailureDelaySeconds != nil {
+			d = time.Duration(*s.OnRequiredFailureDelaySeconds) * time.Second
+		}
+		if !found || d < shortest {
+			shortest = d
+			found = true
 		}
 	}
 	return shortest
@@ -459,6 +603,27 @@ func (se *SequenceExecutor) cancelPendingFailure(name string) bool {
 	// failure has been dispatched and this started-event genuinely
 	// represents a recovery — let the caller fall through.
 	return stopped
+}
+
+// dropPendingFailure stops a pending-failure timer without firing it.
+func (se *SequenceExecutor) dropPendingFailure(name string) {
+	se.cancelPendingFailure(name)
+}
+
+// failureRecorded reports whether a failure reaction already ran for the
+// current outage of name.
+func (se *SequenceExecutor) failureRecorded(name string) bool {
+	se.failureMu.Lock()
+	defer se.failureMu.Unlock()
+	_, ok := se.failureSeenAt[name]
+	return ok
+}
+
+// clearFailure forgets a recorded failure.
+func (se *SequenceExecutor) clearFailure(name string) {
+	se.failureMu.Lock()
+	defer se.failureMu.Unlock()
+	delete(se.failureSeenAt, name)
 }
 
 // markFailure records that we accepted a failure event for this
@@ -511,7 +676,8 @@ func (se *SequenceExecutor) dispatchTrigger(container, kind string) {
 		action string
 	}
 	var matches []match
-	for _, s := range se.sequences {
+	for i := range se.sequences {
+		s := &se.sequences[i]
 		var reaction string
 		switch kind {
 		case "failure":
@@ -522,18 +688,21 @@ func (se *SequenceExecutor) dispatchTrigger(container, kind string) {
 		if reaction == "" || reaction == "none" {
 			continue
 		}
-		for _, step := range s.Steps {
-			if step.Container == container && step.Required {
-				matches = append(matches, match{id: s.ID, action: reaction})
-				break
-			}
+		if _, _, ok := findCritical(s, container); ok {
+			matches = append(matches, match{id: s.ID, action: reaction})
 		}
 	}
 	se.mu.RUnlock()
 
+	trigger := "auto: " + container + " went down"
+	if kind == "recovery" {
+		trigger = "auto: " + container + " came back up"
+	}
 	for _, m := range matches {
-		err := se.CascadeFromRequired(m.id, container, m.action)
-		if err != nil {
+		err := se.cascadeFromRequired(m.id, container, m.action, trigger)
+		if errors.Is(err, errCascadeQueued) {
+			log.Printf("SequenceExecutor: cascade %s for sequence %q (%s of %q) queued behind the current run", m.action, m.id, kind, container)
+		} else if err != nil {
 			log.Printf("SequenceExecutor: cascade %s for sequence %q triggered by %s of %q failed: %v", m.action, m.id, kind, container, err)
 		} else {
 			log.Printf("SequenceExecutor: cascade %s for sequence %q triggered by %s of %q", m.action, m.id, kind, container)
@@ -541,79 +710,85 @@ func (se *SequenceExecutor) dispatchTrigger(container, kind string) {
 	}
 }
 
-// CascadeFromRequired runs the trigger reaction scoped to steps AFTER
-// the matching Required step. Mode:
-//   - "stop": stop the dependents in reverse order.
+// CascadeFromRequired runs the trigger reaction scoped to the stages AFTER
+// the stage that holds the matching Critical item. Mode:
+//   - "stop": stop the dependents, last stage first.
 //   - "restart": stop the dependents (in case some are still running),
-//     then if the Required step has WaitHealthy set, wait for the
-//     Required container to be healthy before starting the dependents
-//     in forward order. The waitHealthy gate honors the same flag the
-//     user already set on the Required step — a recovery cascade
-//     respects the same dependency contract a normal start does.
+//     then if the Critical item has Ready "healthy", wait for it to be
+//     healthy, apply its extra wait, and start the dependents stage by
+//     stage. A recovery cascade honours the same contract a normal start
+//     does.
 //
-// Steps BEFORE the Required step are never touched: by definition they
-// don't depend on the Required, and stopping them would surprise the
-// user. Only the dependents (steps[requiredIdx+1:]) get stopped/started.
+// The Critical item's own stage and every earlier stage are never touched:
+// they don't depend on it. Items marked RunAnyway are left out too: they
+// were declared independent of earlier failures.
 func (se *SequenceExecutor) CascadeFromRequired(seqID, containerName, mode string) error {
+	return se.cascadeFromRequired(seqID, containerName, mode, "auto: "+containerName)
+}
+
+// cascadeFromRequired is CascadeFromRequired with the trigger text for the
+// run history.
+//
+// When another run is going the reaction is queued (errCascadeQueued) and
+// runs after it, unless it is no longer needed by then.
+func (se *SequenceExecutor) cascadeFromRequired(seqID, containerName, mode, trigger string) error {
 	se.mu.Lock()
-	if se.execution != nil && se.execution.Status == "running" {
-		se.mu.Unlock()
-		return ErrAlreadyRunning
-	}
-	var seq *Sequence
-	for i := range se.sequences {
-		if se.sequences[i].ID == seqID {
-			seq = &se.sequences[i]
-			break
-		}
-	}
+	seq := se.findLocked(seqID)
 	if seq == nil {
 		se.mu.Unlock()
 		return ErrSeqNotFound
 	}
+	if _, _, ok := findCritical(seq, containerName); !ok {
+		se.mu.Unlock()
+		return fmt.Errorf("container %q is not a critical step in sequence %q", containerName, seqID)
+	}
+	if se.busyLocked() {
+		err := se.enqueueCascadeLocked(seqID, containerName, mode, trigger)
+		q := se.queueCopyLocked()
+		se.mu.Unlock()
+		if err != nil {
+			return err
+		}
+		se.broadcast(SeqEvent{Type: "seq-queue", Queue: q})
+		return errCascadeQueued
+	}
+	_, err := se.beginCascadeLocked(*seq, containerName, mode, trigger, false)
+	se.mu.Unlock()
+	return err
+}
 
-	requiredIdx := -1
-	requiredWaitHealthy := false
-	requiredDelay := 0
-	for i, step := range seq.Steps {
-		if step.Required && step.Container == containerName {
-			requiredIdx = i
-			requiredWaitHealthy = step.WaitHealthy
-			requiredDelay = step.DelaySeconds
-			break
+// beginCascadeLocked starts a cascade run. Reports false when there is
+// nothing after the critical item to run. queued marks a run that waited
+// in the queue: it first checks that it is still needed. Caller holds
+// se.mu and has checked that nothing is running.
+func (se *SequenceExecutor) beginCascadeLocked(seqVal Sequence, containerName, mode, trigger string, queued bool) (bool, error) {
+	seq := &seqVal
+	critIdx, critItem, ok := findCritical(seq, containerName)
+	if !ok {
+		return false, fmt.Errorf("container %q is not a critical step in sequence %q", containerName, seq.ID)
+	}
+	requiredWaitHealthy := critItem.Ready == readyHealthy
+	requiredDelay := critItem.ExtraWaitSeconds
+
+	// Sub-sequence of the dependents only. Fresh slices, so the saved
+	// sequence is never aliased.
+	sub := se.deepCopySequence(*seq)
+	sub.Stages = nil
+	for _, st := range seq.Stages[critIdx+1:] {
+		var items []StageItem
+		for _, it := range st.Items {
+			if !it.RunAnyway {
+				items = append(items, it)
+			}
+		}
+		if len(items) > 0 {
+			sub.Stages = append(sub.Stages, Stage{Items: items})
 		}
 	}
-	if requiredIdx < 0 {
-		se.mu.Unlock()
-		return fmt.Errorf("container %q is not a Required step in sequence %q", containerName, seqID)
-	}
 
-	// Build a sub-sequence for the dependents only. SkipRequired steps
-	// after the Required one are excluded — they don't depend on the
-	// Required by definition, so cascading stop/restart over them would
-	// surprise the user. (The help text on the editor states this
-	// explicitly under "About the auto-trigger options".)
-	//
-	// We allocate a fresh slice for sub.Steps rather than reslicing
-	// seqCopy.Steps in place, so that suppressStepsForRun(seqCopy) still
-	// sees every container in the original sequence (including the
-	// SkipRequired ones we want to keep suppressed during the cascade).
-	seqCopy := se.deepCopySequence(*seq)
-	sub := seqCopy
-	sub.Steps = make([]SeqStep, 0, len(seqCopy.Steps)-requiredIdx-1)
-	for _, step := range seqCopy.Steps[requiredIdx+1:] {
-		if step.SkipRequired {
-			continue
-		}
-		sub.Steps = append(sub.Steps, step)
-	}
-
-	if len(sub.Steps) == 0 {
-		// Required step is the last step, OR every following step is
-		// SkipRequired — nothing to cascade.
-		se.mu.Unlock()
-		log.Printf("SequenceExecutor: cascade %s for %q in sequence %q is a no-op (no dependent steps)", mode, containerName, seqID)
-		return nil
+	if len(sub.Stages) == 0 {
+		log.Printf("SequenceExecutor: cascade %s for %q in sequence %q is a no-op (no dependent steps)", mode, containerName, seq.ID)
+		return false, nil
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -624,9 +799,10 @@ func (se *SequenceExecutor) CascadeFromRequired(seqID, containerName, mode strin
 		phase = "stopping"
 	}
 	se.execution = se.initExecution(sub, mode, phase)
-	se.mu.Unlock()
+	se.execution.Trigger = trigger
+	se.execution.cascade = true
 
-	// Suppress only the dependents (sub.Steps), NOT the Required step.
+	// Suppress only the dependents (sub.Stages), NOT the Critical item.
 	//
 	// We need the Required step's natural lifecycle events (state/started
 	// after a sustained outage, manager-driven restart, manual user
@@ -645,9 +821,33 @@ func (se *SequenceExecutor) CascadeFromRequired(seqID, containerName, mode strin
 	// cascade-restart's WaitHealthy gate: if the Required goes unhealthy
 	// again mid-wait, the auto-restart manager can keep trying to
 	// recover it (suppress would block OnUnhealthy from acting).
-	se.suppressStepsForRun(sub)
+	go func() {
+		se.suppressStepsForRun(sub)
+		se.runCascade(ctx, sub, containerName, requiredWaitHealthy, requiredDelay, mode, queued)
+	}()
+	return true, nil
+}
 
-	go se.runCascade(ctx, sub, containerName, requiredWaitHealthy, requiredDelay, mode)
+// enqueueCascadeLocked queues an automatic reaction. The same reaction for
+// the same sequence and container is queued once. Caller holds se.mu.
+func (se *SequenceExecutor) enqueueCascadeLocked(seqID, containerName, mode, trigger string) error {
+	for _, q := range se.queue {
+		if q.SequenceID == seqID && q.Mode == mode && q.TriggerContainer == containerName {
+			return ErrAlreadyQueued
+		}
+	}
+	if len(se.queue) >= maxQueuedRuns {
+		return ErrQueueFull
+	}
+	se.queueSeq++
+	se.queue = append(se.queue, QueuedRun{
+		ID:               fmt.Sprintf("q%d", se.queueSeq),
+		SequenceID:       seqID,
+		Mode:             mode,
+		QueuedAt:         time.Now().UTC(),
+		TriggerContainer: containerName,
+		Trigger:          trigger,
+	})
 	return nil
 }
 
@@ -657,7 +857,7 @@ func (se *SequenceExecutor) CascadeFromRequired(seqID, containerName, mode strin
 // triggered restarts (e.g., a backup script restarting a container
 // outside constat) get the same post-start grace window as a manual
 // sequence Run does.
-func (se *SequenceExecutor) runCascade(ctx context.Context, sub Sequence, requiredName string, waitForReady bool, requiredDelay int, mode string) {
+func (se *SequenceExecutor) runCascade(ctx context.Context, sub Sequence, requiredName string, waitForReady bool, requiredDelay int, mode string, queued bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("SequenceExecutor: panic in cascade: %v", r)
@@ -670,6 +870,23 @@ func (se *SequenceExecutor) runCascade(ctx context.Context, sub Sequence, requir
 	if err != nil {
 		se.finishExecution("failed", "seq-failed", err.Error())
 		return
+	}
+
+	// A reaction that waited in the queue may be out of date: the
+	// container came back up before a stop could run, or went down again
+	// before a restart could.
+	if queued {
+		if reason := se.cascadeStale(ctx, idMap, requiredName, mode); reason != "" {
+			se.mu.Lock()
+			for i := range se.execution.Steps {
+				se.execution.Steps[i].Status = "skipped"
+				se.execution.Steps[i].Log = reason
+			}
+			se.mu.Unlock()
+			se.emitSeqEvent("sequence", "skipped", sub.Name, reason)
+			se.finishExecution("complete", "seq-complete", "")
+			return
+		}
 	}
 
 	switch mode {
@@ -760,6 +977,30 @@ func (se *SequenceExecutor) runCascade(ctx context.Context, sub Sequence, requir
 	}
 }
 
+// cascadeStale returns why a queued reaction is no longer needed, or "".
+// A stop reaction (the container went down) is stale once it runs again;
+// a restart reaction (it came back up) is stale once it is down again.
+func (se *SequenceExecutor) cascadeStale(ctx context.Context, idMap map[string]string, name, mode string) string {
+	id, ok := idMap[name]
+	running := false
+	if ok {
+		inspectCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		info, err := se.docker.ContainerInspect(inspectCtx, id)
+		cancel()
+		if err != nil {
+			return "" // can't tell: run the reaction as planned
+		}
+		running = info.ContainerJSONBase != nil && info.State != nil && info.State.Running
+	}
+	if mode == "stop" && running {
+		return "Not needed any more: " + name + " is running again"
+	}
+	if mode == "restart" && !running {
+		return "Not needed any more: " + name + " is down again"
+	}
+	return ""
+}
+
 // suppressStepsForRun mutes the auto-restart manager for every container
 // in `seq` so the sequence's own stops/starts do not feed the manager
 // their unhealthy/healthy churn (which would otherwise loop us back
@@ -772,8 +1013,8 @@ func (se *SequenceExecutor) suppressStepsForRun(seq Sequence) {
 	if rm == nil {
 		return
 	}
-	for _, step := range seq.Steps {
-		rm.Suppress(step.Container, 10*time.Minute)
+	for _, it := range flattenStages(seq.Stages) {
+		rm.Suppress(it.Container, 10*time.Minute)
 	}
 }
 
@@ -806,6 +1047,10 @@ func (se *SequenceExecutor) Create(seq Sequence) (Sequence, error) {
 	}
 	se.mu.Lock()
 	seq.ID = se.generateSeqID(seq.Name)
+	if err := se.checkChainLocked(seq.ID, seq.ThenStart); err != nil {
+		se.mu.Unlock()
+		return Sequence{}, err
+	}
 	se.sequences = append(se.sequences, seq)
 	se.mu.Unlock()
 	se.requestSave()
@@ -821,6 +1066,9 @@ func (se *SequenceExecutor) Update(id string, seq Sequence) (Sequence, error) {
 	defer se.mu.Unlock()
 	for i := range se.sequences {
 		if se.sequences[i].ID == id {
+			if err := se.checkChainLocked(id, seq.ThenStart); err != nil {
+				return Sequence{}, err
+			}
 			seq.ID = id
 			seq.LastRun = se.sequences[i].LastRun
 			seq.LastResult = se.sequences[i].LastResult
@@ -835,14 +1083,33 @@ func (se *SequenceExecutor) Update(id string, seq Sequence) (Sequence, error) {
 // Delete removes a sequence by ID
 func (se *SequenceExecutor) Delete(id string) error {
 	se.mu.Lock()
-	defer se.mu.Unlock()
 	for i := range se.sequences {
 		if se.sequences[i].ID == id {
 			se.sequences = append(se.sequences[:i], se.sequences[i+1:]...)
+			delete(se.runs, id)
+			for j := range se.sequences {
+				if se.sequences[j].ThenStart == id {
+					se.sequences[j].ThenStart = ""
+				}
+			}
 			se.requestSave()
+			kept := se.queue[:0:0]
+			for _, q := range se.queue {
+				if q.SequenceID != id {
+					kept = append(kept, q)
+				}
+			}
+			changed := len(kept) != len(se.queue)
+			se.queue = kept
+			q := se.queueCopyLocked()
+			se.mu.Unlock()
+			if changed {
+				se.broadcast(SeqEvent{Type: "seq-queue", Queue: q})
+			}
 			return nil
 		}
 	}
+	se.mu.Unlock()
 	return ErrSeqNotFound
 }
 
@@ -862,28 +1129,36 @@ func (se *SequenceExecutor) validateSequence(seq *Sequence) error {
 	if len(seq.Description) > 500 {
 		return fmt.Errorf("description too long (max 500 characters)")
 	}
-	if len(seq.Steps) == 0 {
-		return fmt.Errorf("at least one step is required")
+	seq.ThenStart = strings.TrimSpace(seq.ThenStart)
+	switch seq.OnChainFailure {
+	case chainFailStop, "stop":
+		seq.OnChainFailure = chainFailStop
+		seq.ChainRetries, seq.ChainRetryDelaySeconds = 0, 0
+	case chainFailContinue:
+		seq.ChainRetries, seq.ChainRetryDelaySeconds = 0, 0
+	case chainFailRetry:
+		if seq.ChainRetries == 0 {
+			seq.ChainRetries = defaultChainRetries
+		}
+		if seq.ChainRetries < 1 || seq.ChainRetries > maxChainRetries {
+			return fmt.Errorf("retries must be 1-%d", maxChainRetries)
+		}
+		if seq.ChainRetryDelaySeconds < 0 || seq.ChainRetryDelaySeconds > maxChainRetryDelay {
+			return fmt.Errorf("wait between tries must be 0-%d seconds", maxChainRetryDelay)
+		}
+	default:
+		return fmt.Errorf("onChainFailure must be 'stop', 'continue' or 'retry'")
 	}
-	if len(seq.Steps) > 50 {
-		return fmt.Errorf("maximum 50 steps allowed")
+	switch seq.Notify {
+	case notifyNever, "never":
+		seq.Notify = notifyNever
+	case notifyFailure, notifyAlways:
+	default:
+		return fmt.Errorf("notify must be 'never', 'failure' or 'always'")
 	}
-	seen := make(map[string]bool, len(seq.Steps))
-	for i := range seq.Steps {
-		seq.Steps[i].Container = strings.TrimSpace(seq.Steps[i].Container)
-		if seq.Steps[i].Container == "" {
-			return fmt.Errorf("step container name cannot be empty")
-		}
-		if seen[seq.Steps[i].Container] {
-			return fmt.Errorf("duplicate container: %s", seq.Steps[i].Container)
-		}
-		seen[seq.Steps[i].Container] = true
-		if seq.Steps[i].DelaySeconds < 0 || seq.Steps[i].DelaySeconds > 300 {
-			return fmt.Errorf("step delay must be 0-300 seconds")
-		}
-		if seq.Steps[i].Required && seq.Steps[i].SkipRequired {
-			return fmt.Errorf("step %s cannot be both Required and Skip required", seq.Steps[i].Container)
-		}
+	normalizeStages(seq)
+	if err := validateStages(seq); err != nil {
+		return err
 	}
 	// Normalise + whitelist the new trigger fields. Empty string is the
 	// canonical "do nothing" value; we accept "none" as a synonym from the
@@ -949,8 +1224,15 @@ func (se *SequenceExecutor) generateSeqID(name string) string {
 
 func (se *SequenceExecutor) deepCopySequence(s Sequence) Sequence {
 	c := s
-	c.Steps = make([]SeqStep, len(s.Steps))
-	copy(c.Steps, s.Steps)
+	c.Stages = copyStages(s.Stages)
+	c.Steps = nil
+	if s.Steps != nil {
+		c.Steps = append([]SeqStep(nil), s.Steps...)
+	}
+	if s.OnRequiredFailureDelaySeconds != nil {
+		v := *s.OnRequiredFailureDelaySeconds
+		c.OnRequiredFailureDelaySeconds = &v
+	}
 	return c
 }
 
@@ -981,13 +1263,57 @@ func (se *SequenceExecutor) loadFromDisk() {
 		log.Printf("SequenceExecutor: failed to parse sequences: %v", err)
 		return
 	}
+	migrated := 0
+	for i := range file.Sequences {
+		if migrateSequence(&file.Sequences[i]) {
+			migrated++
+		}
+	}
+	if migrated > 0 {
+		// Keep the v1 file, so a rollback to an older image can be undone
+		// by copying it back. An existing backup is never overwritten: it
+		// holds the state from the first upgrade.
+		bak := sequencesPath + ".v1.bak"
+		backedUp := true
+		if _, err := os.Stat(bak); os.IsNotExist(err) {
+			if err := os.WriteFile(bak, data, 0664); err != nil {
+				log.Printf("SequenceExecutor: failed to write %s, not converting the file on disk: %v", bak, err)
+				backedUp = false
+			} else {
+				_ = os.Chown(bak, 99, 100)
+			}
+		}
+		if !backedUp {
+			// Run on the converted sequences, but leave the v1 file alone
+			// until a backup exists (the next save, e.g. an edit, still
+			// writes v2).
+			migrated = 0
+		} else {
+			log.Printf("SequenceExecutor: converted %d sequences to stages (v1 file kept as %s)", migrated, bak)
+		}
+	}
 	se.mu.Lock()
 	se.sequences = file.Sequences
 	if se.sequences == nil {
 		se.sequences = []Sequence{}
 	}
+	// Drop chain links to sequences that no longer exist (a hand-edited or
+	// restored file), so a new sequence that happens to get that ID can't
+	// silently join a chain.
+	known := make(map[string]bool, len(se.sequences))
+	for _, sq := range se.sequences {
+		known[sq.ID] = true
+	}
+	for i := range se.sequences {
+		if t := se.sequences[i].ThenStart; t != "" && (!known[t] || t == se.sequences[i].ID) {
+			se.sequences[i].ThenStart = ""
+		}
+	}
 	se.mu.Unlock()
 	log.Printf("SequenceExecutor: loaded %d sequences from disk", len(se.sequences))
+	if migrated > 0 {
+		se.requestSave()
+	}
 }
 
 func (se *SequenceExecutor) doSaveToDisk() {
@@ -1016,6 +1342,7 @@ func (se *SequenceExecutor) doSaveToDisk() {
 	if err := os.Chown(sequencesPath, 99, 100); err != nil {
 		log.Printf("SequenceExecutor: failed to chown sequences file: %v", err)
 	}
+	se.saveRuns()
 }
 
 // --- SSE ---
@@ -1107,6 +1434,37 @@ func (se *SequenceExecutor) finishExecution(status, eventType, errMsg string) {
 			break
 		}
 	}
+	// A failed start in a chain run stops the rest of the chain unless the
+	// sequence says "continue" ("retry" has already used its tries).
+	chainStopped := false
+	if status == "failed" && se.execution.ChainID != "" && se.execution.Mode == "start" {
+		if se.execution.chainPolicy != chainFailContinue {
+			kept := se.queue[:0:0]
+			for _, q := range se.queue {
+				if q.ChainID != se.execution.ChainID {
+					kept = append(kept, q)
+				} else {
+					chainStopped = true
+				}
+			}
+			se.queue = kept
+		}
+	}
+	if chainStopped {
+		se.execution.ChainStopped = true
+		exec.ChainStopped = true
+	}
+	rec, recorded := se.recordRunLocked(se.execution)
+	var notify func()
+	if recorded && se.notifier != nil {
+		if seq := se.findLocked(exec.SequenceID); seq != nil && wantsNotify(seq.Notify, status) {
+			n, seqCopy := se.notifier, se.deepCopySequence(*seq)
+			notify = func() { n(seqCopy, rec) }
+		}
+	}
+	if len(se.queue) > 0 {
+		se.draining = true
+	}
 	se.mu.Unlock()
 
 	// Emit lifecycle event so the events feed gets a closing event
@@ -1128,7 +1486,37 @@ func (se *SequenceExecutor) finishExecution(status, eventType, errMsg string) {
 	se.emitSeqEvent("sequence", lifecycleAction, seqName, detail)
 
 	se.broadcast(SeqEvent{Type: eventType, Data: exec})
+	if chainStopped {
+		se.emitSeqEvent("sequence", "chain-stopped", seqName, "the rest of the chain was not started")
+		se.broadcast(SeqEvent{Type: "seq-queue", Queue: se.Queue()})
+	}
+	if notify != nil {
+		go notify()
+	}
 	se.requestSave()
+	se.startNextQueued()
+}
+
+// wantsNotify reports whether a run that ended with status should notify,
+// given the sequence's Notify setting.
+func wantsNotify(setting, status string) bool {
+	if status == "aborted" {
+		return false
+	}
+	switch setting {
+	case notifyAlways:
+		return true
+	case notifyFailure:
+		return status == "failed"
+	}
+	return false
+}
+
+// SetNotifier sets the function that sends run notifications.
+func (se *SequenceExecutor) SetNotifier(fn func(Sequence, SeqRunRecord)) {
+	se.mu.Lock()
+	se.notifier = fn
+	se.mu.Unlock()
 }
 
 // skipRemaining marks all waiting steps from fromIdx as skipped.
@@ -1145,138 +1533,371 @@ func (se *SequenceExecutor) skipRemaining(fromIdx int) {
 
 // StartSequence begins a start-mode execution
 func (se *SequenceExecutor) StartSequence(id string) error {
-	se.mu.Lock()
-	if se.execution != nil && se.execution.Status == "running" {
-		se.mu.Unlock()
-		return ErrAlreadyRunning
-	}
-	var seq *Sequence
-	for i := range se.sequences {
-		if se.sequences[i].ID == id {
-			seq = &se.sequences[i]
-			break
-		}
-	}
-	if seq == nil {
-		se.mu.Unlock()
-		return ErrSeqNotFound
-	}
-	seqCopy := se.deepCopySequence(*seq)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	se.cancelExec = cancel
-	se.execution = se.initExecution(seqCopy, "start", "")
-	se.mu.Unlock()
-
-	se.suppressStepsForRun(seqCopy)
-	go se.runExecution(ctx, seqCopy, "start")
-	return nil
+	_, err := se.run(id, "start", false)
+	return err
 }
 
 // StopSequence begins a stop-mode execution (reverse order)
 func (se *SequenceExecutor) StopSequence(id string) error {
-	se.mu.Lock()
-	if se.execution != nil && se.execution.Status == "running" {
-		se.mu.Unlock()
-		return ErrAlreadyRunning
-	}
-	var seq *Sequence
-	for i := range se.sequences {
-		if se.sequences[i].ID == id {
-			seq = &se.sequences[i]
-			break
-		}
-	}
-	if seq == nil {
-		se.mu.Unlock()
-		return ErrSeqNotFound
-	}
-	seqCopy := se.deepCopySequence(*seq)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	se.cancelExec = cancel
-	se.execution = se.initExecution(seqCopy, "stop", "")
-	se.mu.Unlock()
-
-	se.suppressStepsForRun(seqCopy)
-	go se.runExecution(ctx, seqCopy, "stop")
-	return nil
+	_, err := se.run(id, "stop", false)
+	return err
 }
 
 // RestartSequence stops then starts
 func (se *SequenceExecutor) RestartSequence(id string) error {
-	se.mu.Lock()
-	if se.execution != nil && se.execution.Status == "running" {
-		se.mu.Unlock()
-		return ErrAlreadyRunning
+	_, err := se.run(id, "restart", false)
+	return err
+}
+
+// RunOrQueue starts a run of the given mode, or queues it when another run
+// is going. Reports whether it was queued.
+func (se *SequenceExecutor) RunOrQueue(id, mode string) (bool, error) {
+	return se.run(id, mode, true)
+}
+
+func (se *SequenceExecutor) run(id, mode string, queueIfBusy bool) (bool, error) {
+	return se.runPlan(id, mode, RunOptions{}, queueIfBusy)
+}
+
+// RunOptions are the choices a manual run request can carry.
+type RunOptions struct {
+	// Chain also runs the sequences chained after this one (ThenStart).
+	Chain bool
+	// StopShared stops items another running sequence still uses.
+	StopShared bool
+}
+
+// Request starts a run, or queues it when another run is going. Reports
+// whether it was queued.
+func (se *SequenceExecutor) Request(id, mode string, opts RunOptions) (bool, error) {
+	return se.runPlan(id, mode, opts, true)
+}
+
+// RunChainOrQueue is RunOrQueue for the sequence and the chain that
+// follows it (ThenStart): forward for a start, reverse for a stop, and for
+// a restart every stop in reverse, then every start in order. The first
+// run starts now if nothing is running; the rest go in the queue.
+func (se *SequenceExecutor) RunChainOrQueue(id, mode string) (bool, error) {
+	return se.runPlan(id, mode, RunOptions{Chain: true}, true)
+}
+
+type plannedRun struct{ seqID, mode string }
+
+
+
+// planLocked lists the runs for a request. Caller holds se.mu.
+func (se *SequenceExecutor) planLocked(id, mode string, withChain bool) []plannedRun {
+	chain := []string{id}
+	if withChain {
+		chain = se.chainLocked(id)
 	}
-	var seq *Sequence
-	for i := range se.sequences {
-		if se.sequences[i].ID == id {
-			seq = &se.sequences[i]
-			break
+	if len(chain) == 1 {
+		return []plannedRun{{id, mode}}
+	}
+	var plan []plannedRun
+	if mode == "stop" || mode == "restart" {
+		for i := len(chain) - 1; i >= 0; i-- {
+			plan = append(plan, plannedRun{chain[i], "stop"})
 		}
 	}
-	if seq == nil {
-		se.mu.Unlock()
-		return ErrSeqNotFound
+	if mode == "start" || mode == "restart" {
+		for _, c := range chain {
+			plan = append(plan, plannedRun{c, "start"})
+		}
 	}
-	seqCopy := se.deepCopySequence(*seq)
+	return plan
+}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	se.cancelExec = cancel
-	se.execution = se.initExecution(seqCopy, "restart", "stopping")
+func (se *SequenceExecutor) runPlan(id, mode string, opts RunOptions, queueIfBusy bool) (bool, error) {
+	se.mu.Lock()
+	if se.findLocked(id) == nil {
+		se.mu.Unlock()
+		return false, ErrSeqNotFound
+	}
+	busy := se.busyLocked()
+	if busy && !queueIfBusy {
+		se.mu.Unlock()
+		return false, ErrAlreadyRunning
+	}
+	plan := se.planLocked(id, mode, opts.Chain)
+	chainID := ""
+	if len(plan) > 1 {
+		se.chainSeq++
+		chainID = fmt.Sprintf("chain%d", se.chainSeq)
+	}
+	// A chain is about order. A run of it that is already queued is moved
+	// to its place in the chain instead of being skipped, so a queued
+	// "start B" can't end up before "stop B" or before the sequence B
+	// depends on.
+	queue := se.queue
+	if len(plan) > 1 {
+		inPlan := make(map[plannedRun]bool, len(plan))
+		for _, p := range plan {
+			inPlan[p] = true
+		}
+		queue = nil
+		for _, q := range se.queue {
+			if q.TriggerContainer != "" || !inPlan[plannedRun{q.SequenceID, q.Mode}] {
+				queue = append(queue, q)
+			}
+		}
+	}
+	waiting := len(plan)
+	if !busy {
+		waiting--
+	}
+	if len(queue)+waiting > maxQueuedRuns {
+		se.mu.Unlock()
+		return false, ErrQueueFull
+	}
+	se.queue = queue
+	if !busy {
+		first := plan[0]
+		plan = plan[1:]
+		se.beginLocked(*se.findLocked(first.seqID), first.mode, chainID, opts.StopShared)
+	}
+	if len(plan) == 0 {
+		se.mu.Unlock()
+		return false, nil
+	}
+	added := 0
+	for _, p := range plan {
+		if err := se.enqueueLocked(p.seqID, p.mode, chainID, opts.StopShared); err == nil {
+			added++
+		}
+	}
+	q := se.queueCopyLocked()
 	se.mu.Unlock()
+	if busy && added == 0 {
+		return false, ErrAlreadyQueued
+	}
+	se.broadcast(SeqEvent{Type: "seq-queue", Queue: q})
+	return busy, nil
+}
 
-	se.suppressStepsForRun(seqCopy)
-	go se.runExecution(ctx, seqCopy, "restart")
+// chainLocked returns id followed by the sequences its ThenStart chain
+// leads to. Stops at a missing sequence or at one already in the list.
+// Caller holds se.mu.
+func (se *SequenceExecutor) chainLocked(id string) []string {
+	out := []string{id}
+	seen := map[string]bool{id: true}
+	cur := se.findLocked(id)
+	for cur != nil && cur.ThenStart != "" && !seen[cur.ThenStart] {
+		next := se.findLocked(cur.ThenStart)
+		if next == nil {
+			break
+		}
+		seen[next.ID] = true
+		out = append(out, next.ID)
+		cur = next
+	}
+	return out
+}
+
+// checkChainLocked checks that id may point to then: it exists and the
+// chain from then never comes back to id. Caller holds se.mu.
+func (se *SequenceExecutor) checkChainLocked(id, then string) error {
+	if then == "" {
+		return nil
+	}
+	if then == id {
+		return ErrChainLoop
+	}
+	if se.findLocked(then) == nil {
+		return ErrChainTarget
+	}
+	for _, c := range se.chainLocked(then) {
+		if c == id {
+			return ErrChainLoop
+		}
+	}
 	return nil
 }
 
-// AbortExecution cancels the running execution
-func (se *SequenceExecutor) AbortExecution() error {
+// busyLocked reports whether a run is going or the queue is about to start
+// one. Caller holds se.mu.
+func (se *SequenceExecutor) busyLocked() bool {
+	return se.draining || (se.execution != nil && se.execution.Status == "running")
+}
+
+func (se *SequenceExecutor) findLocked(id string) *Sequence {
+	for i := range se.sequences {
+		if se.sequences[i].ID == id {
+			return &se.sequences[i]
+		}
+	}
+	return nil
+}
+
+// beginLocked starts a run. Caller holds se.mu and has checked that nothing
+// is running. Suppression is set up in the goroutine: it takes its own lock.
+func (se *SequenceExecutor) beginLocked(seq Sequence, mode, chainID string, stopShared bool) {
+	seqCopy := se.deepCopySequence(seq)
+	ctx, cancel := context.WithCancel(context.Background())
+	se.cancelExec = cancel
+	phase := ""
+	if mode == "restart" {
+		phase = "stopping"
+	}
+	se.execution = se.initExecution(seqCopy, mode, phase)
+	se.execution.ChainID = chainID
+	se.execution.StopShared = stopShared
+	se.execution.Trigger = "manual"
+	se.execution.chainPolicy = seqCopy.OnChainFailure
+	if chainID != "" && mode == "start" && seqCopy.OnChainFailure == chainFailRetry {
+		se.execution.Attempt = 1
+		se.execution.MaxAttempts = 1 + seqCopy.ChainRetries
+	}
+	go func() {
+		se.suppressStepsForRun(seqCopy)
+		se.runExecution(ctx, seqCopy, mode)
+	}()
+}
+
+func (se *SequenceExecutor) enqueueLocked(id, mode, chainID string, stopShared bool) error {
+	for _, q := range se.queue {
+		if q.SequenceID == id && q.Mode == mode && q.TriggerContainer == "" {
+			return ErrAlreadyQueued
+		}
+	}
+	if len(se.queue) >= maxQueuedRuns {
+		return ErrQueueFull
+	}
+	se.queueSeq++
+	se.queue = append(se.queue, QueuedRun{
+		ID:         fmt.Sprintf("q%d", se.queueSeq),
+		SequenceID: id,
+		Mode:       mode,
+		QueuedAt:   time.Now().UTC(),
+		ChainID:    chainID,
+		StopShared: stopShared,
+	})
+	return nil
+}
+
+func (se *SequenceExecutor) queueCopyLocked() []QueuedRun {
+	return append([]QueuedRun{}, se.queue...)
+}
+
+// Queue returns the runs waiting to start, in order.
+func (se *SequenceExecutor) Queue() []QueuedRun {
+	se.mu.RLock()
+	defer se.mu.RUnlock()
+	return se.queueCopyLocked()
+}
+
+// Dequeue removes one queued run. Reports whether it was there.
+func (se *SequenceExecutor) Dequeue(qid string) bool {
 	se.mu.Lock()
-	defer se.mu.Unlock()
-	if se.execution == nil || se.execution.Status != "running" {
+	found := false
+	for i, q := range se.queue {
+		if q.ID == qid {
+			se.queue = append(se.queue[:i:i], se.queue[i+1:]...)
+			found = true
+			break
+		}
+	}
+	q := se.queueCopyLocked()
+	se.mu.Unlock()
+	if found {
+		se.broadcast(SeqEvent{Type: "seq-queue", Queue: q})
+	}
+	return found
+}
+
+// startNextQueued starts the first queued run whose sequence still exists,
+// if nothing is running. Called when a run finishes.
+func (se *SequenceExecutor) startNextQueued() {
+	se.mu.Lock()
+	se.draining = false
+	if len(se.queue) == 0 || (se.execution != nil && se.execution.Status == "running") {
+		se.mu.Unlock()
+		return
+	}
+	for len(se.queue) > 0 {
+		next := se.queue[0]
+		se.queue = se.queue[1:]
+		seq := se.findLocked(next.SequenceID)
+		if seq == nil {
+			continue
+		}
+		if next.TriggerContainer != "" {
+			began, err := se.beginCascadeLocked(*seq, next.TriggerContainer, next.Mode, next.Trigger, true)
+			if err != nil {
+				log.Printf("SequenceExecutor: queued %s reaction for %q dropped: %v", next.Mode, next.SequenceID, err)
+			}
+			if began {
+				break
+			}
+			continue
+		}
+		se.beginLocked(*seq, next.Mode, next.ChainID, next.StopShared)
+		break
+	}
+	q := se.queueCopyLocked()
+	se.mu.Unlock()
+	se.broadcast(SeqEvent{Type: "seq-queue", Queue: q})
+}
+
+// AbortExecution cancels the running execution
+// and empties the queue: Cancel means stop everything that was planned.
+//
+// seqID, when set, must name the running sequence: a Cancel clicked just as
+// one run ended must not cancel the queued run that started after it.
+func (se *SequenceExecutor) AbortExecution(seqID string) error {
+	se.mu.Lock()
+	if se.execution == nil || se.execution.Status != "running" || (seqID != "" && se.execution.SequenceID != seqID) {
+		se.mu.Unlock()
 		return ErrNotRunning
 	}
 	if se.cancelExec != nil {
 		se.cancelExec()
 	}
+	hadQueue := len(se.queue) > 0
+	se.queue = nil
+	se.mu.Unlock()
+	if hadQueue {
+		se.broadcast(SeqEvent{Type: "seq-queue", Queue: []QueuedRun{}})
+	}
 	return nil
 }
 
 func (se *SequenceExecutor) initExecution(seq Sequence, mode, phase string) *SeqExecution {
-	steps := make([]SeqStepState, len(seq.Steps))
-	for i, s := range seq.Steps {
-		steps[i] = SeqStepState{
-			Container: s.Container,
-			Required:  s.Required,
-			Status:    "waiting",
-		}
-	}
+	steps := stepStates(seq.Stages, false)
 	// Preserve RunID across phase transitions of the same logical run
 	// (restart mode's stop→start phases, cascade restart's stop→start
 	// cascade) so all events emitted during one user-visible run share
 	// the same group ID in the events feed. Caller must hold se.mu.Lock.
-	runID := ""
-	if se.execution != nil && se.execution.SequenceID == seq.ID {
-		runID = se.execution.RunID
+	now := time.Now().UTC()
+	ex := &SeqExecution{
+		SequenceID:   seq.ID,
+		Mode:         mode,
+		Phase:        phase,
+		Status:       "running",
+		CurrentStep:  0,
+		TotalSteps:   len(steps),
+		StartedAt:    now,
+		Steps:        steps,
+		runStartedAt: now,
 	}
-	if runID == "" {
-		runID = fmt.Sprintf("seqrun_%d", time.Now().UnixNano())
+	if prev := se.execution; prev != nil && prev.SequenceID == seq.ID && prev.Status == "running" {
+		// Next phase of the same run: keep what describes the run as a
+		// whole, and the stop half's results for the history.
+		ex.RunID = prev.RunID
+		ex.Trigger = prev.Trigger
+		ex.ChainID = prev.ChainID
+		ex.StopShared = prev.StopShared
+		ex.chainPolicy = prev.chainPolicy
+		ex.cascade = prev.cascade
+		if !prev.runStartedAt.IsZero() {
+			ex.runStartedAt = prev.runStartedAt
+		}
+		ex.stopSteps = append([]SeqStepState(nil), prev.Steps...)
 	}
-	return &SeqExecution{
-		SequenceID:  seq.ID,
-		Mode:        mode,
-		Phase:       phase,
-		Status:      "running",
-		CurrentStep: 0,
-		TotalSteps:  len(seq.Steps),
-		StartedAt:   time.Now().UTC(),
-		Steps:       steps,
-		RunID:       runID,
+	if ex.RunID == "" {
+		ex.RunID = fmt.Sprintf("seqrun_%d", now.UnixNano())
 	}
+	return ex
 }
 
 // emitSeqEvent publishes a sequence-related event into the shared
@@ -1337,10 +1958,7 @@ func (se *SequenceExecutor) runExecution(ctx context.Context, seq Sequence, mode
 
 	switch mode {
 	case "start":
-		ok := se.executeStartSteps(ctx, seq, idMap)
-		if ok {
-			se.finishExecution("complete", "seq-complete", "")
-		}
+		se.runStartWithRetries(ctx, seq, idMap)
 	case "stop":
 		ok := se.executeStopSteps(ctx, seq, idMap)
 		if ok {
@@ -1373,213 +1991,300 @@ func (se *SequenceExecutor) runExecution(ctx context.Context, seq Sequence, mode
 	}
 }
 
-// executeStartSteps runs start-mode steps. Returns true if the run finished
-// (successfully or with a Required failure that didn't abort the run), false
-// if it was aborted by ctx cancellation.
-//
-// Chain-broken behavior: when a Required step fails, the run does NOT bail.
-// Instead chainBroken flips on, and for every subsequent group the executor
-// runs only SkipRequired steps; ordinary steps in those groups are marked
-// skipped. This lets users mark steps that don't depend on a prior Required
-// as Skip required so they keep running through partial failures (e.g. Plex
-// coming after a qBittorrent Required step that's gone unhealthy).
-//
-// If chainBroken is set at the end, the run is finalized as failed; otherwise
-// complete. The first failure's error message is preserved.
-func (se *SequenceExecutor) executeStartSteps(ctx context.Context, seq Sequence, idMap map[string]string) bool {
-	se.broadcastUpdate()
-
-	groups := se.buildGroups(seq.Steps)
-	stepOffset := 0
-	chainBroken := false
-	var firstErr error
-	for _, group := range groups {
-		if err := ctx.Err(); err != nil {
-			se.mu.Lock()
-			se.skipRemaining(stepOffset)
-			se.mu.Unlock()
-			se.finishExecution("aborted", "seq-aborted", "")
-			return false
+// stepStates builds the per-item run state in the order the items will be
+// handled: stage order for a start, reverse stage order for a stop. Each
+// state records the item's stage index in the sequence, so the UI can match
+// states to rows by container name whatever the order.
+func stepStates(stages []Stage, reverse bool) []SeqStepState {
+	var out []SeqStepState
+	for k := range stages {
+		si := k
+		if reverse {
+			si = len(stages) - 1 - k
 		}
-
-		runGroup := group
-		if chainBroken {
-			// Filter to SkipRequired steps only; mark the rest skipped in
-			// place so the UI shows them as "did not run because of upstream
-			// failure" rather than leaving them in "waiting" forever.
-			//
-			// Allocate a fresh backing array (`make` instead of `group[:0]`)
-			// so subsequent appends don't overwrite group's backing array
-			// while we're still iterating it. The aliasing happens to be
-			// safe for THIS iteration pattern (we always write at index <
-			// the iteration index), but it's brittle and obscures intent.
-			runGroup = make([]SeqStep, 0, len(group))
-			// Collect the skipped steps so we can emit events outside the
-			// mu-lock — emitSeqEvent needs RLock, which would deadlock.
-			var skippedNames []string
-			se.mu.Lock()
-			for j, step := range group {
-				if step.SkipRequired {
-					runGroup = append(runGroup, step)
-				} else if se.execution != nil && stepOffset+j < len(se.execution.Steps) {
-					if se.execution.Steps[stepOffset+j].Status == "waiting" {
-						se.execution.Steps[stepOffset+j].Status = "skipped"
-						skippedNames = append(skippedNames, step.Container)
-					}
-				}
-			}
-			se.mu.Unlock()
-			for _, name := range skippedNames {
-				se.emitSeqEvent("sequence", "skipped", name, "upstream Required failed")
-			}
+		for _, it := range stages[si].Items {
+			out = append(out, SeqStepState{
+				Container: it.Container,
+				Stage:     si,
+				Required:  it.Critical,
+				Status:    "waiting",
+			})
 		}
-
-		if len(runGroup) > 0 {
-			if err := se.executeGroupStart(ctx, runGroup, stepOffset, idMap); err != nil {
-				if firstErr == nil {
-					firstErr = err
-				}
-				chainBroken = true
-			}
-		}
-		stepOffset += len(group)
 	}
-	if chainBroken {
-		msg := ""
-		if firstErr != nil {
-			msg = firstErr.Error()
-		}
+	return out
+}
+
+// executeStartSteps starts the stages in order. Returns true if every stage
+// ran without a Critical failure; false if the run failed or was aborted (the
+// execution is already finalized then).
+//
+// Chain-broken behavior: when a Critical item fails, the run does NOT bail.
+// chainBroken flips on, and in every later stage only RunAnyway items run;
+// the others are marked skipped. At the end the run is finalized as failed
+// with the first failure's message.
+func (se *SequenceExecutor) executeStartSteps(ctx context.Context, seq Sequence, idMap map[string]string) bool {
+	result, msg := se.startStagesOnce(ctx, seq, idMap)
+	switch result {
+	case "aborted":
+		se.finishExecution("aborted", "seq-aborted", "")
+		return false
+	case "failed":
 		se.finishExecution("failed", "seq-failed", msg)
 		return false
 	}
 	return true
 }
 
-// executeStopSteps runs stop-mode steps (reverse order). Returns true if all completed.
-func (se *SequenceExecutor) executeStopSteps(ctx context.Context, seq Sequence, idMap map[string]string) bool {
+// runStartWithRetries runs a start, and when the run is part of a chain
+// and the sequence says "retry", tries again after a wait until it works
+// or the tries are used up. The wait can be cancelled like any run.
+func (se *SequenceExecutor) runStartWithRetries(ctx context.Context, seq Sequence, idMap map[string]string) {
+	for try := 0; ; try++ {
+		if try > 0 {
+			// Auto-restart suppression lasts 10 minutes; renew it so the
+			// restart manager stays off these containers on later tries.
+			se.suppressStepsForRun(seq)
+		}
+		result, msg := se.startStagesOnce(ctx, seq, idMap)
+		switch result {
+		case "ok":
+			se.finishExecution("complete", "seq-complete", "")
+			return
+		case "aborted":
+			se.finishExecution("aborted", "seq-aborted", "")
+			return
+		}
+		se.mu.RLock()
+		attempt, max := se.execution.Attempt, se.execution.MaxAttempts
+		se.mu.RUnlock()
+		if max == 0 || attempt >= max {
+			se.finishExecution("failed", "seq-failed", msg)
+			return
+		}
+		delay := seq.ChainRetryDelaySeconds
+		se.mu.Lock()
+		se.execution.Phase = fmt.Sprintf("retry-wait-%d", delay)
+		se.execution.PhaseStartedAt = time.Now().UTC()
+		se.execution.Error = msg
+		se.mu.Unlock()
+		se.broadcastUpdate()
+		se.emitSeqEvent("sequence", "retrying", seq.Name, fmt.Sprintf("try %d of %d in %ds: %s", attempt+1, max, delay, msg))
+		select {
+		case <-ctx.Done():
+			se.mu.Lock()
+			se.execution.Error = ""
+			se.mu.Unlock()
+			se.finishExecution("aborted", "seq-aborted", "")
+			return
+		case <-time.After(time.Duration(delay) * time.Second):
+		}
+		fresh, err := se.resolveAllContainerIDs(ctx)
+		if err != nil {
+			if ctx.Err() != nil {
+				se.mu.Lock()
+				se.execution.Error = ""
+				se.mu.Unlock()
+				se.finishExecution("aborted", "seq-aborted", "")
+				return
+			}
+			se.finishExecution("failed", "seq-failed", err.Error())
+			return
+		}
+		idMap = fresh
+		se.mu.Lock()
+		se.execution.Steps = stepStates(seq.Stages, false)
+		se.execution.TotalSteps = len(se.execution.Steps)
+		se.execution.CurrentStep = 0
+		se.execution.Attempt = attempt + 1
+		se.execution.Phase = ""
+		se.execution.Error = ""
+		se.mu.Unlock()
+	}
+}
+
+// startStagesOnce starts the stages once. Returns "ok", "failed" (with the
+// first error) or "aborted"; finishing the run is up to the caller.
+func (se *SequenceExecutor) startStagesOnce(ctx context.Context, seq Sequence, idMap map[string]string) (string, string) {
 	se.broadcastUpdate()
 
-	// Reverse step order for stopping
-	reversed := make([]SeqStep, len(seq.Steps))
-	for i, s := range seq.Steps {
-		reversed[len(seq.Steps)-1-i] = s
-	}
-
-	// Also reverse the execution step states
-	se.mu.Lock()
-	for i, j := 0, len(se.execution.Steps)-1; i < j; i, j = i+1, j-1 {
-		se.execution.Steps[i], se.execution.Steps[j] = se.execution.Steps[j], se.execution.Steps[i]
-	}
-	se.mu.Unlock()
-
-	groups := se.buildGroups(reversed)
-	stepOffset := 0
-	for _, group := range groups {
+	offset := 0
+	chainBroken := false
+	var firstErr error
+	for _, stage := range seq.Stages {
 		if err := ctx.Err(); err != nil {
 			se.mu.Lock()
-			se.skipRemaining(stepOffset)
+			se.skipRemaining(offset)
+			se.mu.Unlock()
+			return "aborted", ""
+		}
+
+		// runIdx holds the positions (in stage.Items, and so in the
+		// execution's step list from offset) of the items that run.
+		runIdx := make([]int, 0, len(stage.Items))
+		var skippedNames []string
+		se.mu.Lock()
+		for j, it := range stage.Items {
+			if !chainBroken || it.RunAnyway {
+				runIdx = append(runIdx, j)
+				continue
+			}
+			if se.execution != nil && offset+j < len(se.execution.Steps) && se.execution.Steps[offset+j].Status == "waiting" {
+				se.execution.Steps[offset+j].Status = "skipped"
+				se.execution.Steps[offset+j].Log = "Skipped, an earlier critical step failed"
+				skippedNames = append(skippedNames, it.Container)
+			}
+		}
+		se.mu.Unlock()
+		// emitSeqEvent takes RLock, so emit outside the lock.
+		for _, name := range skippedNames {
+			se.emitSeqEvent("sequence", "skipped", name, "upstream critical step failed")
+		}
+
+		if len(runIdx) > 0 {
+			if err := se.executeGroupStart(ctx, stage.Items, runIdx, offset, idMap); err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				chainBroken = true
+			}
+		}
+		offset += len(stage.Items)
+	}
+	// An abort during the last stage ends the loop without passing the
+	// check at the top, so check once more.
+	if ctx.Err() != nil {
+		return "aborted", ""
+	}
+	if chainBroken {
+		msg := ""
+		if firstErr != nil {
+			msg = firstErr.Error()
+		}
+		return "failed", msg
+	}
+	return "ok", ""
+}
+
+// executeStopSteps stops the stages in reverse order: the last stage first,
+// each stage in parallel, and a stage only after every later stage is done.
+// Returns true if all completed.
+func (se *SequenceExecutor) executeStopSteps(ctx context.Context, seq Sequence, idMap map[string]string) bool {
+	reversed := reverseStages(seq.Stages)
+
+	// Re-order the step states to match the stop order.
+	se.mu.Lock()
+	stopShared := false
+	if se.execution != nil {
+		se.execution.Steps = stepStates(seq.Stages, true)
+		se.execution.TotalSteps = len(se.execution.Steps)
+		se.execution.CurrentStep = 0
+		stopShared = se.execution.StopShared
+	}
+	se.mu.Unlock()
+	se.broadcastUpdate()
+
+	var kept map[string]string
+	if !stopShared {
+		kept = se.sharedInUse(ctx, seq)
+	}
+
+	offset := 0
+	for _, stage := range reversed {
+		if err := ctx.Err(); err != nil {
+			se.mu.Lock()
+			se.skipRemaining(offset)
 			se.mu.Unlock()
 			se.finishExecution("aborted", "seq-aborted", "")
 			return false
 		}
 
-		if err := se.executeGroupStop(ctx, group, stepOffset, idMap); err != nil {
+		if err := se.executeGroupStop(ctx, stage.Items, offset, idMap, kept); err != nil {
 			se.mu.Lock()
-			se.skipRemaining(stepOffset + len(group))
+			se.skipRemaining(offset + len(stage.Items))
 			se.mu.Unlock()
 			se.finishExecution("failed", "seq-failed", err.Error())
 			return false
 		}
-		stepOffset += len(group)
+		offset += len(stage.Items)
+	}
+	if ctx.Err() != nil {
+		se.finishExecution("aborted", "seq-aborted", "")
+		return false
 	}
 	return true
 }
 
-// buildGroups splits steps into groups. Each group contains steps that run in parallel,
-// ending at a required step (which gates the next group).
-func (se *SequenceExecutor) buildGroups(steps []SeqStep) [][]SeqStep {
-	var groups [][]SeqStep
-	var current []SeqStep
-
-	for _, step := range steps {
-		current = append(current, step)
-		if step.Required {
-			groups = append(groups, current)
-			current = nil
-		}
-	}
-	if len(current) > 0 {
-		groups = append(groups, current)
-	}
-	return groups
-}
-
-// executeGroupStart starts all containers in a group in parallel, then waits for
-// the required step (if any) to be healthy before returning
-func (se *SequenceExecutor) executeGroupStart(ctx context.Context, group []SeqStep, offset int, idMap map[string]string) error {
+// executeGroupStart starts the items at runIdx of one stage in parallel and
+// waits for all of them. Each item's state lives at offset+index. Returns an
+// error if a Critical item failed.
+func (se *SequenceExecutor) executeGroupStart(ctx context.Context, items []StageItem, runIdx []int, offset int, idMap map[string]string) error {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var groupErr error
 
-	for i, step := range group {
-		stepIdx := offset + i
+	for _, j := range runIdx {
 		wg.Add(1)
-		go func(step SeqStep, idx int) {
+		go func(it StageItem, idx int) {
 			defer wg.Done()
-			err := se.startSingleContainer(ctx, step, idx, idMap)
-			if err != nil && step.Required {
+			err := se.startSingleContainer(ctx, it, idx, idMap)
+			if err != nil && it.Critical {
 				mu.Lock()
 				if groupErr == nil {
-					groupErr = fmt.Errorf("required step %s failed: %v", step.Container, err)
+					groupErr = fmt.Errorf("critical step %s failed: %v", it.Container, err)
 				}
 				mu.Unlock()
 			}
-		}(step, stepIdx)
+		}(items[j], offset+j)
 	}
 
 	wg.Wait()
 
-	// Update CurrentStep to end of group (avoids nondeterministic parallel writes)
+	// Update CurrentStep to end of the stage (avoids nondeterministic
+	// parallel writes).
 	se.mu.Lock()
-	se.execution.CurrentStep = offset + len(group)
+	se.execution.CurrentStep = offset + len(items)
 	se.mu.Unlock()
 
 	return groupErr
 }
 
-// executeGroupStop stops all containers in a group in parallel
-func (se *SequenceExecutor) executeGroupStop(ctx context.Context, group []SeqStep, offset int, idMap map[string]string) error {
+// executeGroupStop stops all items of one stage in parallel. Returns an
+// error if a Critical item failed to stop.
+func (se *SequenceExecutor) executeGroupStop(ctx context.Context, items []StageItem, offset int, idMap map[string]string, kept map[string]string) error {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var groupErr error
 
-	for i, step := range group {
-		stepIdx := offset + i
+	for j, it := range items {
 		wg.Add(1)
-		go func(step SeqStep, idx int) {
+		go func(it StageItem, idx int) {
 			defer wg.Done()
-			err := se.stopSingleContainer(ctx, step, idx, idMap)
-			if err != nil && step.Required {
+			if user, ok := kept[it.Container]; ok {
+				se.keepStep(it, idx, user)
+				return
+			}
+			err := se.stopSingleContainer(ctx, it, idx, idMap)
+			if err != nil && it.Critical {
 				mu.Lock()
 				if groupErr == nil {
-					groupErr = fmt.Errorf("required step %s failed: %v", step.Container, err)
+					groupErr = fmt.Errorf("critical step %s failed: %v", it.Container, err)
 				}
 				mu.Unlock()
 			}
-		}(step, stepIdx)
+		}(it, offset+j)
 	}
 
 	wg.Wait()
 
 	se.mu.Lock()
-	se.execution.CurrentStep = offset + len(group)
+	se.execution.CurrentStep = offset + len(items)
 	se.mu.Unlock()
 
 	return groupErr
 }
 
 // startSingleContainer starts one container, optionally waits for healthy
-func (se *SequenceExecutor) startSingleContainer(ctx context.Context, step SeqStep, idx int, idMap map[string]string) error {
+func (se *SequenceExecutor) startSingleContainer(ctx context.Context, step StageItem, idx int, idMap map[string]string) error {
 	start := time.Now()
 
 	// Mark as starting
@@ -1593,7 +2298,7 @@ func (se *SequenceExecutor) startSingleContainer(ctx context.Context, step SeqSt
 	// Look up container ID from pre-resolved map
 	containerID, ok := idMap[step.Container]
 	if !ok {
-		if step.Required {
+		if step.Critical {
 			se.mu.Lock()
 			se.execution.Steps[idx].Status = "failed"
 			se.execution.Steps[idx].Elapsed = time.Since(start).Seconds()
@@ -1619,6 +2324,26 @@ func (se *SequenceExecutor) startSingleContainer(ctx context.Context, step SeqSt
 	inspect, err := se.docker.ContainerInspect(inspectCtx, containerID)
 	inspectCancel()
 	if err == nil && inspect.State.Running {
+		// An item that must be healthy still has to be healthy: on a retry
+		// the container that failed its health check is left running, and
+		// "already running" alone would wave it through.
+		h := inspect.State.Health
+		if step.Ready == readyHealthy && h != nil && h.Status != "healthy" {
+			se.mu.Lock()
+			se.execution.Steps[idx].Log = "Already running, waiting for healthy..."
+			se.mu.Unlock()
+			se.broadcastUpdate()
+			if err := se.waitForHealthy(ctx, containerID, waitHealthyUnhealthyGrace, waitHealthyMaxWait); err != nil {
+				se.mu.Lock()
+				se.execution.Steps[idx].Status = "failed"
+				se.execution.Steps[idx].Elapsed = time.Since(start).Seconds()
+				se.execution.Steps[idx].Log = fmt.Sprintf("Health check failed: %v", err)
+				se.mu.Unlock()
+				se.broadcastUpdate()
+				se.emitSeqEvent("sequence", "failed", step.Container, "health check failed: "+err.Error())
+				return err
+			}
+		}
 		se.mu.Lock()
 		se.execution.Steps[idx].Status = "done"
 		se.execution.Steps[idx].Elapsed = time.Since(start).Seconds()
@@ -1644,8 +2369,8 @@ func (se *SequenceExecutor) startSingleContainer(ctx context.Context, step SeqSt
 		return err
 	}
 
-	// If waitHealthy, poll for health
-	if step.Required && step.WaitHealthy {
+	// Ready "healthy": wait for the healthcheck to pass.
+	if step.Ready == readyHealthy {
 		se.mu.Lock()
 		se.execution.Steps[idx].Log = "Started — waiting for healthy..."
 		se.mu.Unlock()
@@ -1667,14 +2392,14 @@ func (se *SequenceExecutor) startSingleContainer(ctx context.Context, step SeqSt
 	se.mu.Lock()
 	se.execution.Steps[idx].Status = "done"
 	se.execution.Steps[idx].Elapsed = time.Since(start).Seconds()
-	if step.WaitHealthy {
+	if step.Ready == readyHealthy {
 		se.execution.Steps[idx].Log = "Started — health check passed"
 	} else {
 		se.execution.Steps[idx].Log = "Started"
 	}
 	se.mu.Unlock()
 	se.broadcastUpdate()
-	if step.DelaySeconds == 0 {
+	if step.ExtraWaitSeconds == 0 {
 		// Only emit "done" once per step; if a delay follows we emit it
 		// after the delay completes (below).
 		se.emitSeqEvent("sequence", "done", step.Container, fmt.Sprintf("%.1fs", time.Since(start).Seconds()))
@@ -1683,13 +2408,13 @@ func (se *SequenceExecutor) startSingleContainer(ctx context.Context, step SeqSt
 	}
 
 	// Apply post-start delay if configured
-	if step.DelaySeconds > 0 {
+	if step.ExtraWaitSeconds > 0 {
 		se.mu.Lock()
 		se.execution.Steps[idx].Status = "delaying"
-		se.execution.Steps[idx].Log = fmt.Sprintf("Waiting %ds after start...", step.DelaySeconds)
+		se.execution.Steps[idx].Log = fmt.Sprintf("Waiting %ds after start...", step.ExtraWaitSeconds)
 		se.mu.Unlock()
 		se.broadcastUpdate()
-		se.emitSeqEvent("sequence", "delaying", step.Container, fmt.Sprintf("%ds", step.DelaySeconds))
+		se.emitSeqEvent("sequence", "delaying", step.Container, fmt.Sprintf("%ds", step.ExtraWaitSeconds))
 
 		select {
 		case <-ctx.Done():
@@ -1701,23 +2426,91 @@ func (se *SequenceExecutor) startSingleContainer(ctx context.Context, step SeqSt
 			se.broadcastUpdate()
 			se.emitSeqEvent("sequence", "done", step.Container, "delay interrupted")
 			return nil // container started OK; let outer loop detect abort via ctx
-		case <-time.After(time.Duration(step.DelaySeconds) * time.Second):
+		case <-time.After(time.Duration(step.ExtraWaitSeconds) * time.Second):
 		}
 
 		se.mu.Lock()
 		se.execution.Steps[idx].Status = "done"
 		se.execution.Steps[idx].Elapsed = time.Since(start).Seconds()
-		se.execution.Steps[idx].Log = fmt.Sprintf("Started — %ds delay complete", step.DelaySeconds)
+		se.execution.Steps[idx].Log = fmt.Sprintf("Started — %ds delay complete", step.ExtraWaitSeconds)
 		se.mu.Unlock()
 		se.broadcastUpdate()
-		se.emitSeqEvent("sequence", "done", step.Container, fmt.Sprintf("%.1fs (incl. %ds delay)", time.Since(start).Seconds(), step.DelaySeconds))
+		se.emitSeqEvent("sequence", "done", step.Container, fmt.Sprintf("%.1fs (incl. %ds delay)", time.Since(start).Seconds(), step.ExtraWaitSeconds))
 	}
 
 	return nil
 }
 
-// stopSingleContainer stops one container
-func (se *SequenceExecutor) stopSingleContainer(ctx context.Context, step SeqStep, idx int, idMap map[string]string) error {
+// keepStep marks an item that a stop leaves running because another
+// sequence still uses it.
+func (se *SequenceExecutor) keepStep(it StageItem, idx int, user string) {
+	se.mu.Lock()
+	se.execution.Steps[idx].Status = "kept"
+	se.execution.Steps[idx].Log = "Kept running, used by " + user
+	se.mu.Unlock()
+	se.broadcastUpdate()
+	se.emitSeqEvent("sequence", "kept", it.Container, "used by "+user)
+}
+
+// sharedInUse returns the items of seq that a stop should leave running,
+// each with the name of the sequence that still uses it. An item is kept
+// when another sequence contains it and has at least one other container
+// running that this run does not stop. On a Docker error it returns nil:
+// stopping as asked is the safer failure than keeping things running.
+func (se *SequenceExecutor) sharedInUse(ctx context.Context, seq Sequence) map[string]string {
+	listCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	ctrs, err := se.docker.ContainerList(listCtx, container.ListOptions{All: true})
+	if err != nil {
+		log.Printf("SequenceExecutor: shared check skipped: %v", err)
+		return nil
+	}
+	running := make(map[string]bool)
+	for _, c := range ctrs {
+		if c.State != "running" {
+			continue
+		}
+		for _, n := range c.Names {
+			running[strings.TrimPrefix(n, "/")] = true
+		}
+	}
+	inRun := make(map[string]bool)
+	for _, it := range flattenStages(seq.Stages) {
+		inRun[it.Container] = true
+	}
+
+	se.mu.RLock()
+	defer se.mu.RUnlock()
+	kept := make(map[string]string)
+	for i := range se.sequences {
+		other := &se.sequences[i]
+		if other.ID == seq.ID {
+			continue
+		}
+		items := flattenStages(other.Stages)
+		active := false
+		for _, it := range items {
+			if !inRun[it.Container] && running[it.Container] {
+				active = true
+				break
+			}
+		}
+		if !active {
+			continue
+		}
+		for _, it := range items {
+			if inRun[it.Container] {
+				if _, done := kept[it.Container]; !done {
+					kept[it.Container] = other.Name
+				}
+			}
+		}
+	}
+	return kept
+}
+
+// stopSingleContainer stops one container with its own stop timeout.
+func (se *SequenceExecutor) stopSingleContainer(ctx context.Context, step StageItem, idx int, idMap map[string]string) error {
 	start := time.Now()
 
 	se.mu.Lock()
@@ -1729,7 +2522,7 @@ func (se *SequenceExecutor) stopSingleContainer(ctx context.Context, step SeqSte
 
 	containerID, ok := idMap[step.Container]
 	if !ok {
-		if step.Required {
+		if step.Critical {
 			se.mu.Lock()
 			se.execution.Steps[idx].Status = "failed"
 			se.execution.Steps[idx].Elapsed = time.Since(start).Seconds()
@@ -1764,9 +2557,9 @@ func (se *SequenceExecutor) stopSingleContainer(ctx context.Context, step SeqSte
 		return nil
 	}
 
-	timeout := 15
+	timeout := step.stopTimeout()
 	stopOpts := container.StopOptions{Timeout: &timeout}
-	stopCtx, stopCancel := context.WithTimeout(ctx, 20*time.Second)
+	stopCtx, stopCancel := context.WithTimeout(ctx, time.Duration(timeout+5)*time.Second)
 	err = se.docker.ContainerStop(stopCtx, containerID, stopOpts)
 	stopCancel()
 	if err != nil {

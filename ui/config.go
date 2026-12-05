@@ -49,6 +49,8 @@ type ConfigData struct {
 	CleanupOrphanImages  string `json:"cleanupOrphanImages"`  // "true" or "false"
 	CleanupUnusedImages  string `json:"cleanupUnusedImages"`  // "true" or "false"
 	CleanupVolumes       string `json:"cleanupVolumes"`       // "true" or "false"
+	CleanupMinAgeDays    string `json:"cleanupMinAgeDays"`    // unused images younger than this are kept
+	CleanupKeep          string `json:"cleanupKeep"`          // image name patterns never removed, space separated
 	// Update checking
 	UpdateCheckEnabled  string `json:"updateCheckEnabled"`  // "true" or "false"
 	UpdateCheckInterval string `json:"updateCheckInterval"` // e.g. "12h", "6h", "24h"
@@ -84,6 +86,10 @@ type MemoryWatchEntry struct {
 	Duration    string `json:"duration,omitempty"`
 	MaxTriggers string `json:"maxTriggers,omitempty"` // stop after this many restarts (0 or empty = no limit)
 	MaxWindow   string `json:"maxWindow,omitempty"`   // time window for maxTriggers (e.g. "24h", "12h", "1h")
+	// Metric is what the limit is compared with: "process" (anon + shmem)
+	// or "total" (as docker stats shows, with active cache and kernel
+	// memory). Empty means "total": rules made before the choice existed.
+	Metric string `json:"metric,omitempty"`
 }
 
 // keyToField maps bash variable names to ConfigData JSON field names
@@ -127,6 +133,8 @@ var keyToField = map[string]string{
 	"CLEANUP_ORPHAN_IMAGES":   "cleanupOrphanImages",
 	"CLEANUP_UNUSED_IMAGES":   "cleanupUnusedImages",
 	"CLEANUP_VOLUMES":         "cleanupVolumes",
+	"CLEANUP_MIN_AGE_DAYS":    "cleanupMinAgeDays",
+	"CLEANUP_KEEP":            "cleanupKeep",
 	"UPDATE_CHECK_ENABLED":    "updateCheckEnabled",
 	"UPDATE_CHECK_INTERVAL":   "updateCheckInterval",
 	"UPDATE_EXCLUDE":          "updateExclude",
@@ -327,6 +335,11 @@ func ReadConfig(path string) (*ConfigData, error) {
 	if data.CleanupVolumes == "" {
 		data.CleanupVolumes = "false"
 	}
+	data.CleanupMinAgeDays = values["CLEANUP_MIN_AGE_DAYS"]
+	if data.CleanupMinAgeDays == "" {
+		data.CleanupMinAgeDays = "3"
+	}
+	data.CleanupKeep = values["CLEANUP_KEEP"]
 	data.UpdateCheckEnabled = values["UPDATE_CHECK_ENABLED"]
 	if data.UpdateCheckEnabled == "" {
 		data.UpdateCheckEnabled = "false"
@@ -420,11 +433,12 @@ func WriteConfig(path string, data *ConfigData) error {
 		"COLOR_MEMORY_CRIT":       data.ColorMemoryCrit,
 		"IMAGE_CLEANUP_ENABLED":   data.ImageCleanupEnabled,
 		"IMAGE_CLEANUP_TIME":      data.ImageCleanupTime,
-		"IMAGE_CLEANUP_MODE":      data.ImageCleanupMode,
 		"IMAGE_CLEANUP_DRY_RUN":   data.ImageCleanupDryRun,
 		"CLEANUP_ORPHAN_IMAGES":   data.CleanupOrphanImages,
 		"CLEANUP_UNUSED_IMAGES":   data.CleanupUnusedImages,
 		"CLEANUP_VOLUMES":         data.CleanupVolumes,
+		"CLEANUP_MIN_AGE_DAYS":    data.CleanupMinAgeDays,
+		"CLEANUP_KEEP":            data.CleanupKeep,
 		"TIMEZONE":                data.Timezone,
 		"TIME_FORMAT":             data.TimeFormat,
 		"DATE_FORMAT":             data.DateFormat,
@@ -547,14 +561,17 @@ func buildMemoryWatchBlock(entries []MemoryWatchEntry) []string {
 		entry := fmt.Sprintf("%s:%s:%s", shellSanitizer.Replace(e.Name), shellSanitizer.Replace(e.Limit), shellSanitizer.Replace(e.Action))
 		// Always include duration if any later fields are set
 		dur := e.Duration
-		if dur != "" || e.MaxTriggers != "" || e.MaxWindow != "" {
+		if dur != "" || e.MaxTriggers != "" || e.MaxWindow != "" || e.Metric != "" {
 			entry += ":" + dur
 		}
-		if e.MaxTriggers != "" || e.MaxWindow != "" {
+		if e.MaxTriggers != "" || e.MaxWindow != "" || e.Metric != "" {
 			entry += ":" + e.MaxTriggers
 		}
-		if e.MaxWindow != "" {
+		if e.MaxWindow != "" || e.Metric != "" {
 			entry += ":" + e.MaxWindow
+		}
+		if e.Metric != "" {
+			entry += ":" + shellSanitizer.Replace(e.Metric)
 		}
 		lines = append(lines, fmt.Sprintf(`    "%s"`, entry))
 	}
@@ -584,7 +601,7 @@ func parseMemoryWatchEntry(raw string) *MemoryWatchEntry {
 		return nil
 	}
 
-	parts := strings.SplitN(s, ":", 6)
+	parts := strings.SplitN(s, ":", 7)
 	if len(parts) < 3 {
 		return nil
 	}
@@ -602,6 +619,9 @@ func parseMemoryWatchEntry(raw string) *MemoryWatchEntry {
 	}
 	if len(parts) >= 6 && parts[5] != "" {
 		entry.MaxWindow = parts[5]
+	}
+	if len(parts) >= 7 && parts[6] != "" {
+		entry.Metric = parts[6]
 	}
 	return entry
 }

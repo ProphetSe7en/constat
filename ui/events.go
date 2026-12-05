@@ -304,27 +304,26 @@ func (app *App) processDockerEvent(msg events.Message) {
 		if app.stats != nil {
 			app.stats.RemoveContainer(name)
 		}
+		// A container recreated under the same name (Unraid Apply,
+		// watchtower) starts with a fresh restart budget.
+		if app.restartManager != nil {
+			app.restartManager.Reset(name)
+		}
 		return
 	case events.ActionHealthStatusUnhealthy:
 		hasLabel := false
 		inspect, err := app.docker.ContainerInspect(context.Background(), msg.Actor.ID)
-		if err == nil {
-			if v, ok := inspect.Config.Labels[app.restartLabel]; ok && v == "true" {
-				hasLabel = true
-			}
-		}
-		if app.isRestartDisabled(name) {
-			hasLabel = false
+		if err == nil && inspect.Config != nil {
+			hasLabel = app.autoRestartEligible(name, inspect.Config.Labels)
 		}
 		event = &Event{
 			Type:        "health",
 			Action:      "unhealthy",
 			AutoRestart: hasLabel,
 		}
-		// Hand off to the auto-restart manager. It owns the attempts-in-window
-		// state machine and emits the auto-restart-attempted /
-		// auto-restart-recovered / auto-restart-exhausted events that
-		// SequenceExecutor watches.
+		// Hand off to the auto-restart manager, the only restart engine.
+		// It owns cooldown, max restarts and escalation, and emits the
+		// auto-restart-* events that SequenceExecutor watches.
 		if hasLabel && app.restartManager != nil {
 			app.restartManager.OnUnhealthy(name, msg.Actor.ID)
 		}

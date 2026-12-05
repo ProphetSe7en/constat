@@ -1,7 +1,7 @@
 # Stage 1: Build Go binary
 FROM golang:1.27-alpine AS builder
 
-ARG VERSION=0.9.22
+ARG VERSION=0.9.23
 
 WORKDIR /build
 COPY ui/ .
@@ -11,13 +11,15 @@ RUN CGO_ENABLED=0 go build -o constat-ui -ldflags="-s -w -X main.Version=${VERSI
 # Stage 2: Runtime
 FROM alpine:3.24
 
-ARG VERSION=0.9.22
+ARG VERSION=0.9.23
 ENV CONSTAT_VERSION=${VERSION}
 LABEL org.opencontainers.image.version=${VERSION}
 LABEL maintainer="ProphetSe7en" \
       description="Docker container monitor with web UI, Discord notifications, and auto-restart"
 
-RUN apk add --no-cache \
+# apk upgrade pulls Alpine security fixes published since the base tag.
+RUN apk upgrade --no-cache && \
+    apk add --no-cache \
     bash \
     curl \
     jq \

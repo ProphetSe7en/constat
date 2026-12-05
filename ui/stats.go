@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"os"
 	"strings"
@@ -25,11 +26,22 @@ type ContainerAvg struct {
 
 // ContainerLive holds the latest live stats for a container
 type ContainerLive struct {
-	CPU         float64 `json:"cpu"`
-	Memory      uint64  `json:"memory"`
-	MemoryLimit uint64  `json:"memoryLimit"`
+	CPU float64 `json:"cpu"`
+	// Memory is process memory (anon + shmem). MemoryTotal is what
+	// docker stats shows; MemoryCache and MemoryKernel make up most of
+	// the difference. See memBreakdown.
+	Memory       uint64 `json:"memory"`
+	MemoryTotal  uint64 `json:"memoryTotal,omitempty"`
+	MemoryCache  uint64 `json:"memoryCache,omitempty"`
+	MemoryKernel uint64 `json:"memoryKernel,omitempty"`
+	MemoryLimit  uint64 `json:"memoryLimit"`
 	NetRxRate   float64 `json:"netRxRate"`
 	NetTxRate   float64 `json:"netTxRate"`
+	// Block I/O through the container's own cgroup: pools, appdata and
+	// the image layer. Reads and writes through /mnt/user are done by
+	// shfs on the host and do not show up here.
+	DiskReadRate  float64 `json:"diskReadRate"`
+	DiskWriteRate float64 `json:"diskWriteRate"`
 	State       string  `json:"state,omitempty"`
 	Health      string  `json:"health,omitempty"`
 	StartedAt   string  `json:"startedAt,omitempty"`
@@ -59,19 +71,25 @@ type streamResult struct {
 	id          string // 12-char container ID (used for Docker API calls)
 	startedAt   string
 	cpu         float64
-	memory      uint64
+	memory      uint64 // process memory
+	memParts    memParts
 	memoryLimit uint64
 	rxTotal     uint64
 	txTotal     uint64
+	blkRead     uint64
+	blkWrite    uint64
 }
 
 // StatPoint is a single time-series data point for CPU/Memory/Network
 type StatPoint struct {
 	Time   int64   `json:"t"`            // Unix timestamp
 	CPU    float64 `json:"c"`            // CPU %
-	Memory uint64  `json:"m"`            // Memory bytes
+	Memory uint64  `json:"m"`            // Process memory bytes (before 2026-12: the total)
+	MemTot uint64  `json:"mt,omitempty"` // Total memory bytes, as docker stats shows
 	NetRx  float64 `json:"rx,omitempty"` // Network RX bytes/sec
 	NetTx  float64 `json:"tx,omitempty"` // Network TX bytes/sec
+	DiskR  float64 `json:"dr,omitempty"` // Block read bytes/sec
+	DiskW  float64 `json:"dw,omitempty"` // Block write bytes/sec
 }
 
 const statsHistorySize = 2880          // 24h at 30s intervals (recent high-resolution data)
@@ -171,6 +189,9 @@ type netSnapshot struct {
 	timeMs int64 // Unix milliseconds for sub-second rate precision
 	rx     uint64
 	tx   uint64
+	// Block I/O counters, same baseline rules as the network ones
+	blkRead  uint64
+	blkWrite uint64
 }
 
 // containerMeta holds state/health info from Docker, updated via syncStreams
@@ -188,6 +209,10 @@ type StatsCollector struct {
 	history     map[string]*statsRingBuffer // keyed by container name — recent 24h at 30s
 	aggregated  map[string][]StatPoint      // keyed by container name — older data at 5min intervals
 	prevNet     map[string]netSnapshot      // keyed by container name
+	// histDisk holds the counters at the last history point, so each
+	// point stores the average disk rate over its whole interval. Disk
+	// I/O comes in bursts; a single live sample would be noise.
+	histDisk map[string]netSnapshot
 	latest      map[string]*ContainerLive   // keyed by container name
 	meta        map[string]*containerMeta   // keyed by container name — state/health from Docker
 	status      map[string]string           // keyed by container name — transient status (restarting-health, stopped-health, etc.)
@@ -208,6 +233,7 @@ func NewStatsCollector(docker *client.Client, hostCPUs int, hostMemory uint64) *
 		history:     make(map[string]*statsRingBuffer),
 		aggregated:  make(map[string][]StatPoint),
 		prevNet:     make(map[string]netSnapshot),
+		histDisk:    make(map[string]netSnapshot),
 		latest:      make(map[string]*ContainerLive),
 		meta:        make(map[string]*containerMeta),
 		status:      make(map[string]string),
@@ -239,6 +265,9 @@ func (sc *StatsCollector) Run(ctx context.Context) {
 	persistTicker := time.NewTicker(5 * time.Minute)
 	defer persistTicker.Stop()
 
+	memFileTicker := time.NewTicker(15 * time.Second)
+	defer memFileTicker.Stop()
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -255,6 +284,8 @@ func (sc *StatsCollector) Run(ctx context.Context) {
 			sc.appendHistory()
 		case <-persistTicker.C:
 			sc.saveToDisk()
+		case <-memFileTicker.C:
+			sc.writeMemFile()
 		}
 	}
 }
@@ -334,6 +365,7 @@ func (sc *StatsCollector) syncStreams(ctx context.Context) {
 			delete(sc.streams, name)
 			delete(sc.latest, name)
 			delete(sc.prevNet, name)
+			delete(sc.histDisk, name)
 			// Keep history and averages — they survive container stops for charts
 		}
 	}
@@ -373,11 +405,13 @@ func (sc *StatsCollector) streamContainer(ctx context.Context, fullID, name stri
 			return
 		}
 
+		parts := memBreakdown(&stats)
 		var rxTotal, txTotal uint64
 		for _, net := range stats.Networks {
 			rxTotal += net.RxBytes
 			txTotal += net.TxBytes
 		}
+		blkRead, blkWrite := blkioTotals(&stats)
 
 		select {
 		case sc.statsCh <- streamResult{
@@ -385,10 +419,13 @@ func (sc *StatsCollector) streamContainer(ctx context.Context, fullID, name stri
 			id:          fullID[:12],
 			startedAt:   startedAt,
 			cpu:         calculateCPUPercent(&stats),
-			memory:      calculateMemUsage(&stats),
+			memory:      parts.process,
+			memParts:    parts,
 			memoryLimit: stats.MemoryStats.Limit,
 			rxTotal:     rxTotal,
 			txTotal:     txTotal,
+			blkRead:     blkRead,
+			blkWrite:    blkWrite,
 		}:
 		case <-ctx.Done():
 			return
@@ -411,6 +448,9 @@ func (sc *StatsCollector) processStreamResult(r streamResult) {
 	}
 	live.CPU = r.cpu
 	live.Memory = r.memory
+	live.MemoryTotal = r.memParts.total
+	live.MemoryCache = r.memParts.cache
+	live.MemoryKernel = r.memParts.kernel
 	live.MemoryLimit = r.memoryLimit
 
 	// Update startedAt in meta (precise value from container inspect)
@@ -433,8 +473,11 @@ func (sc *StatsCollector) processStreamResult(r streamResult) {
 			AvgMemory: r.memory,
 		}
 		delete(sc.prevNet, r.name)
+		delete(sc.histDisk, r.name)
 		live.NetRxRate = 0
 		live.NetTxRate = 0
+		live.DiskReadRate = 0
+		live.DiskWriteRate = 0
 	} else {
 		avg.Samples++
 		avg.CPUSum += r.cpu
@@ -457,9 +500,11 @@ func (sc *StatsCollector) processStreamResult(r streamResult) {
 			} else {
 				live.NetTxRate = 0
 			}
+			live.DiskReadRate = smoothRate(live.DiskReadRate, counterRate(r.blkRead, prev.blkRead, elapsed), elapsed)
+			live.DiskWriteRate = smoothRate(live.DiskWriteRate, counterRate(r.blkWrite, prev.blkWrite, elapsed), elapsed)
 		}
 	}
-	sc.prevNet[r.name] = netSnapshot{timeMs: nowMs, rx: r.rxTotal, tx: r.txTotal}
+	sc.prevNet[r.name] = netSnapshot{timeMs: nowMs, rx: r.rxTotal, tx: r.txTotal, blkRead: r.blkRead, blkWrite: r.blkWrite}
 }
 
 // broadcastLatest snapshots all latest values and pushes to SSE subscribers
@@ -531,7 +576,36 @@ func (sc *StatsCollector) appendHistory() {
 			rb = &statsRingBuffer{}
 			sc.history[name] = rb
 		}
-		rb.add(StatPoint{Time: now, CPU: live.CPU, Memory: live.Memory, NetRx: live.NetRxRate, NetTx: live.NetTxRate})
+		dr, dw := live.DiskReadRate, live.DiskWriteRate
+		if cur, ok := sc.prevNet[name]; ok {
+			if prev, ok := sc.histDisk[name]; ok && cur.timeMs > prev.timeMs {
+				elapsed := float64(cur.timeMs-prev.timeMs) / 1000.0
+				dr = counterRate(cur.blkRead, prev.blkRead, elapsed)
+				dw = counterRate(cur.blkWrite, prev.blkWrite, elapsed)
+			}
+			sc.histDisk[name] = cur
+		}
+		rb.add(StatPoint{Time: now, CPU: live.CPU, Memory: live.Memory, MemTot: live.MemoryTotal, NetRx: live.NetRxRate, NetTx: live.NetTxRate, DiskR: dr, DiskW: dw})
+	}
+}
+
+// memUsagePath is where memory watch (constat.sh) reads current memory
+// use: one line per running container, "name<TAB>total<TAB>process" in
+// bytes. Rewritten every 15 s; the script treats an older file as missing.
+var memUsagePath = "/tmp/constat-mem.tsv"
+
+func (sc *StatsCollector) writeMemFile() {
+	sc.mu.RLock()
+	var b strings.Builder
+	for name, live := range sc.latest {
+		if m, ok := sc.meta[name]; ok && m.State != "" && m.State != "running" {
+			continue
+		}
+		fmt.Fprintf(&b, "%s\t%d\t%d\n", name, live.MemoryTotal, live.Memory)
+	}
+	sc.mu.RUnlock()
+	if err := atomicWriteFile(memUsagePath, []byte(b.String()), 0644); err != nil {
+		log.Printf("StatsCollector: write %s: %v", memUsagePath, err)
 	}
 }
 
@@ -606,6 +680,7 @@ func (sc *StatsCollector) RemoveContainer(name string) {
 	delete(sc.meta, name)
 	delete(sc.status, name)
 	delete(sc.prevNet, name)
+	delete(sc.histDisk, name)
 
 	// idToName is ID → name; drop any reverse entries that pointed here.
 	for id, n := range sc.idToName {
@@ -828,15 +903,15 @@ type persistedData struct {
 }
 
 // aggregatePoints downsamples points to statsAggregateInterval (5min) buckets.
-// Each bucket averages CPU/NetRx/NetTx and takes max Memory.
+// Each bucket averages CPU, network and disk rates and takes max Memory.
 func aggregatePoints(points []StatPoint) []StatPoint {
 	if len(points) == 0 {
 		return nil
 	}
 	var result []StatPoint
 	bucketStart := (points[0].Time / statsAggregateInterval) * statsAggregateInterval
-	var cpuSum, rxSum, txSum float64
-	var memMax uint64
+	var cpuSum, rxSum, txSum, drSum, dwSum float64
+	var memMax, totMax uint64
 	var count int
 	var lastTime int64
 
@@ -846,8 +921,11 @@ func aggregatePoints(points []StatPoint) []StatPoint {
 				Time:   lastTime,
 				CPU:    cpuSum / float64(count),
 				Memory: memMax,
+				MemTot: totMax,
 				NetRx:  rxSum / float64(count),
 				NetTx:  txSum / float64(count),
+				DiskR:  drSum / float64(count),
+				DiskW:  dwSum / float64(count),
 			})
 		}
 	}
@@ -857,15 +935,20 @@ func aggregatePoints(points []StatPoint) []StatPoint {
 		if bucket != bucketStart {
 			flush()
 			bucketStart = bucket
-			cpuSum, rxSum, txSum = 0, 0, 0
-			memMax = 0
+			cpuSum, rxSum, txSum, drSum, dwSum = 0, 0, 0, 0, 0
+			memMax, totMax = 0, 0
 			count = 0
 		}
 		cpuSum += p.CPU
 		rxSum += p.NetRx
 		txSum += p.NetTx
+		drSum += p.DiskR
+		dwSum += p.DiskW
 		if p.Memory > memMax {
 			memMax = p.Memory
+		}
+		if p.MemTot > totMax {
+			totMax = p.MemTot
 		}
 		lastTime = p.Time
 		count++
