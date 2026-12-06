@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"time"
 )
 
 // atomicWriteFile writes data to path via tmp + rename so a SIGKILL / power
@@ -33,6 +35,7 @@ func atomicWriteFile(path string, data []byte, mode os.FileMode) error {
 	}
 	tmp := path + "." + hex.EncodeToString(suffix) + ".tmp"
 	if err := os.WriteFile(tmp, data, mode); err != nil {
+		_ = os.Remove(tmp)
 		return fmt.Errorf("atomic-write: write tmp %s: %w", tmp, err)
 	}
 	if err := os.Rename(tmp, path); err != nil {
@@ -40,4 +43,34 @@ func atomicWriteFile(path string, data []byte, mode os.FileMode) error {
 		return fmt.Errorf("atomic-write: rename %s→%s: %w", tmp, path, err)
 	}
 	return nil
+}
+
+// atomicTmpName matches the temp files atomicWriteFile creates:
+// <name>.<16 hex chars>.tmp.
+var atomicTmpName = regexp.MustCompile(`\.[0-9a-f]{16}\.tmp$`)
+
+// removeStaleAtomicTmp deletes temp files left in dir by writes that were
+// interrupted (container killed, disk full). Only files matching the
+// atomicWriteFile pattern and older than minAge are removed, so a write in
+// progress is never touched. Returns how many files were removed.
+func removeStaleAtomicTmp(dir string, minAge time.Duration) int {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	cutoff := time.Now().Add(-minAge)
+	n := 0
+	for _, e := range entries {
+		if !e.Type().IsRegular() || !atomicTmpName.MatchString(e.Name()) {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || info.ModTime().After(cutoff) {
+			continue
+		}
+		if os.Remove(filepath.Join(dir, e.Name())) == nil {
+			n++
+		}
+	}
+	return n
 }

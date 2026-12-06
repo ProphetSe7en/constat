@@ -447,15 +447,14 @@ func (se *SequenceExecutor) restartEventLoop(ch chan Event) {
 					// timer: this reaction is the one for this failure.
 					se.dropPendingFailure(e.Container)
 					// With a zero debounce that stop may already have
-					// fired the reaction; then this is the same failure.
-					if se.failureRecorded(e.Container) {
+					// fired the reaction (or its timer is firing right
+					// now); then this is the same failure. Claiming
+					// records the failure so a later manual start fires
+					// the recovery trigger via the state path, and
+					// further down events don't fire it again.
+					if !se.claimFailure(e.Container) {
 						continue
 					}
-					// Mark failure as well so a later manual start
-					// (after the user fixes the underlying problem)
-					// fires the recovery trigger via the state path, and
-					// further down events don't fire it again.
-					se.markFailure(e.Container)
 					se.dispatchTrigger(e.Container, "failure")
 				}
 			case "state":
@@ -545,12 +544,22 @@ func (se *SequenceExecutor) armPendingFailure(name string) {
 	if existing, ok := se.pendingFailure[name]; ok {
 		existing.Stop()
 	}
-	timer := time.AfterFunc(delay, func() {
+	var timer *time.Timer
+	timer = time.AfterFunc(delay, func() {
 		se.failureMu.Lock()
-		delete(se.pendingFailure, name)
-		se.failureSeenAt[name] = time.Now()
+		if se.pendingFailure[name] == timer {
+			delete(se.pendingFailure, name)
+		}
+		// Another path (auto-restart gave up) may have claimed this
+		// failure between the timer firing and taking the lock.
+		_, claimed := se.failureSeenAt[name]
+		if !claimed {
+			se.failureSeenAt[name] = time.Now()
+		}
 		se.failureMu.Unlock()
-		se.dispatchTrigger(name, "failure")
+		if !claimed {
+			se.dispatchTrigger(name, "failure")
+		}
 	})
 	se.pendingFailure[name] = timer
 	se.failureMu.Unlock()
@@ -626,13 +635,18 @@ func (se *SequenceExecutor) clearFailure(name string) {
 	delete(se.failureSeenAt, name)
 }
 
-// markFailure records that we accepted a failure event for this
-// container. The next started/recovered event consumes the record and
-// fires the recovery trigger (if armed).
-func (se *SequenceExecutor) markFailure(name string) {
+// claimFailure records a failure for name unless one is already
+// recorded, in a single locked step. It returns true when the caller
+// owns the failure reaction, so two paths noticing the same outage at
+// the same moment cannot both dispatch it.
+func (se *SequenceExecutor) claimFailure(name string) bool {
 	se.failureMu.Lock()
 	defer se.failureMu.Unlock()
+	if _, ok := se.failureSeenAt[name]; ok {
+		return false
+	}
 	se.failureSeenAt[name] = time.Now()
+	return true
 }
 
 // recoveryTriggerArmed reports whether a recent failure was recorded for

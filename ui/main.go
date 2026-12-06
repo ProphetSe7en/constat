@@ -37,6 +37,10 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	if n := removeStaleAtomicTmp("/config", time.Minute); n > 0 {
+		log.Printf("Startup: removed %d leftover temp file(s) from /config", n)
+	}
+
 	// Create Docker client
 	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
 	if err != nil {

@@ -709,7 +709,7 @@ func sendGotifyMessage(title, message string, priority int) {
 		},
 	}
 	body, _ := json.Marshal(payload)
-	client := sharedNotifyClient
+	client := gotifyHTTPClient(cfg.GotifyURL)
 	url := strings.TrimRight(cfg.GotifyURL, "/") + "/message?token=" + url.QueryEscape(cfg.GotifyToken)
 	resp, err := client.Post(url, "application/json", bytes.NewReader(body))
 	if err != nil {
@@ -796,7 +796,7 @@ func (app *App) handleTestGotify(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 	body, _ := json.Marshal(payload)
-	client := sharedNotifyClient
+	client := gotifyHTTPClient(req.URL)
 	gotifyURL := strings.TrimRight(req.URL, "/") + "/message?token=" + url.QueryEscape(req.Token)
 	resp, err := client.Post(gotifyURL, "application/json", bytes.NewReader(body))
 	if err != nil {
