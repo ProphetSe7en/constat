@@ -31,8 +31,9 @@ jobs:
   govulncheck:
     name: govulncheck
     runs-on: ubuntu-latest
-    # Advisory-only: docker/docker currently has an upstream-unfixed CVE
-    # (GO-2026-4887, Moby AuthZ plugin bypass). That vuln is daemon-side;
+    # Advisory-only: docker/docker has upstream-unfixed advisories
+    # (GO-2026-4887, Moby AuthZ plugin bypass; GO-2026-7067, frame injection
+    # into encrypted Swarm overlay networks). Both are daemon-side;
     # Constat is a Docker *client*, so the call paths govulncheck flags are
     # not exploitable in our usage. Continue-on-error keeps the scan running
     # and visible in the CI summary, but doesn't block merges. Re-evaluate

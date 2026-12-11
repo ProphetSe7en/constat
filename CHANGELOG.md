@@ -80,7 +80,7 @@ The list of unused images shows why each kept image was kept. Deleting a single 
 ### Security
 
 - Built on Alpine 3.25, and system packages are updated when the image is built. This picks up the current OpenSSL fixes that security scanners flag in v0.9.22.
-- Built with Go 1.27.4, which fixes a crash in Go's HTTP server.
+- Built with Go 1.27.5, which fixes a crash in Go's HTTP server and several ways a crafted request could make it use too much memory or CPU.
 
 ## v0.9.22
 
