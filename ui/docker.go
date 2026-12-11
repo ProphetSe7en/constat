@@ -44,6 +44,7 @@ type Container struct {
 	NetParent       string      `json:"netParent,omitempty"`     // parent container name when using container:X network mode
 	NetParentDown   bool        `json:"netParentDown,omitempty"` // true when network parent container is not running
 	Status          string      `json:"status,omitempty"`    // transient status: stopped-health, stopped-mem
+	LabelKeys       []string    `json:"labelKeys,omitempty"` // label names only, for search; values can hold secrets
 	InternalPorts   []uint16    `json:"-"`                   // internal container ports, used for healthcheck suggestions
 }
 
@@ -184,6 +185,7 @@ func (app *App) ListContainers(ctx context.Context) ([]Container, error) {
 			Status:          containerStatus,
 			InternalPorts:   internalPorts,
 			Networks:        networks,
+			LabelKeys:       labelKeys(inspect.Config.Labels),
 		}
 
 		// Read live stats from StatsCollector (no Docker API calls, keyed by name)
@@ -358,4 +360,19 @@ func formatUptime(d time.Duration) string {
 		return fmt.Sprintf("%dh %dm", hours, minutes)
 	}
 	return fmt.Sprintf("%dm", minutes)
+}
+
+// labelKeys returns the sorted label names of a container. Only the names
+// go to the browser: label values can carry credentials (for example a
+// reverse proxy's basic auth users).
+func labelKeys(labels map[string]string) []string {
+	if len(labels) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(labels))
+	for k := range labels {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }

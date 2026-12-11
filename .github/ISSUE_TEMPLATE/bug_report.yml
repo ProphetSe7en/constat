@@ -1,0 +1,56 @@
+name: Bug report
+description: Something in Constat does not work as described
+labels: ['needs-triage']
+body:
+  - type: checkboxes
+    attributes:
+      label: Existing issue check
+      description: Please search open and closed issues first, so we avoid duplicates.
+      options:
+        - label: I searched and did not find an existing issue for this bug
+          required: true
+  - type: textarea
+    attributes:
+      label: What happens
+      description: Describe what you see.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What should happen instead
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: How to reproduce it
+      placeholder: |
+        1. Open this tab
+        2. Click this button
+        3. See the error
+    validations:
+      required: false
+  - type: textarea
+    attributes:
+      label: Your setup
+      value: |
+        - Constat version:
+        - Running on (Unraid, Docker, Compose):
+        - Docker version:
+        - Behind a reverse proxy:
+        - Browser (for UI problems):
+      render: markdown
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Logs
+      description: The container log around the time it happened (`docker logs constat`, or the log icon in Unraid). Remove webhook URLs and tokens before you paste.
+      render: text
+    validations:
+      required: false
+  - type: textarea
+    attributes:
+      label: Anything else
+      description: Screenshots, links or related issues. You can drag images into this field.
+    validations:
+      required: false

@@ -165,3 +165,14 @@ func TestSmoothRate(t *testing.T) {
 		t.Fatalf("tiny value should settle to 0, got %v", got)
 	}
 }
+
+func TestLabelKeysSortedNamesOnly(t *testing.T) {
+	got := labelKeys(map[string]string{"heal": "true", "constat.restart": "true", "traefik.http.middlewares.auth.basicauth.users": "admin:$apr1$x"})
+	want := []string{"constat.restart", "heal", "traefik.http.middlewares.auth.basicauth.users"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("keys %q", got)
+	}
+	if labelKeys(nil) != nil {
+		t.Fatal("no labels should give nil")
+	}
+}

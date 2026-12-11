@@ -1,5 +1,87 @@
 # Changelog
 
+## v0.10.0
+
+Sequences are rebuilt around stages, auto-restart is more predictable, and the Containers tab shows process memory and disk use. Existing sequences, memory rules and settings carry over without any changes on your side.
+
+### Highlights
+
+- Sequences start containers in stages and can react on their own when a critical container goes down.
+- Run history and notifications for every sequence run.
+- Memory column and memory watch can follow what the program itself uses.
+- New Disk I/O column and chart.
+- Image cleanup keeps local builds, recent images and anything on your keep list.
+
+### New: Sequences in stages
+
+**Stages instead of steps.** Containers in the same stage start together, and the next stage waits until they are ready. For each container you choose whether it is ready as soon as it has started or when its healthcheck passes, and you can add extra wait time. A sequence stops in reverse order, last stage first, and each container gets its own stop timeout. Your existing sequences are converted to stages the first time Constat starts, and a copy of the old file is kept as `sequences.json.v1.bak`.
+
+**Edit in place.** The Sequences tab is a set of cards you edit directly: drag containers between stages, add a stage, change settings per container. Containers that are no longer installed are flagged.
+
+**Critical containers.** Mark a container as critical and the stages after it are skipped when it fails to start. Containers marked **Runs anyway** start even then.
+
+**Automatic reactions.** Choose what happens when a critical container goes down (stop the stages after it) and when it comes back up (restart them). A reaction that arrives while another run is busy waits in the queue instead of being dropped.
+
+**Shared containers stay up.** When you stop a sequence, a container that another running sequence still uses is left running. The confirm dialog shows which ones, and lets you stop them anyway.
+
+**Chains.** Start another sequence when this one is done, and choose what happens if a sequence in the chain fails: stop the chain, go on, or try again.
+
+**Run queue.** Start, stop or restart a sequence while another runs, and it waits its turn.
+
+**Run history.** **Recent runs** lists the last 20 runs of each sequence: who or what started it, how long it took, and what happened to each container.
+
+**Notifications.** Get a Discord or Gotify message when a run fails, or after every run.
+
+**Sequences in the Containers tab.** The Groups view can now show your sequences instead of your own groups, with totals, charts and start, stop and restart buttons per sequence.
+
+### New: Process memory
+
+The memory column now shows what the program itself uses. Hover it to see the rest: page cache, kernel memory and the total that `docker stats` shows. For torrent clients the total can be several times larger than what the program uses. The container chart shows the total as a faint dashed line behind it.
+
+Each memory watch rule can now measure process memory or the total. Existing rules keep measuring the total, so nothing changes until you edit them. New rules measure process memory.
+
+### New: Disk I/O
+
+A Disk I/O column shows how much each container reads and writes, and the detail panel has a disk chart. It counts what the container does on its own storage: appdata, pools and its image. On Unraid, files read or written through `/mnt/user` are handled by the host and are not counted per container.
+
+### Improved: Image cleanup
+
+The scheduled cleanup and **Delete all unused** now keep:
+
+- images that match a keep list you set under **Tools > Cleanup** (for example `myapp`, `*:dev` or `ghcr.io/me/*`),
+- images with the label `constat.keep=true`,
+- images built on this machine, which cannot be downloaded again,
+- images newer than an age limit (3 days by default).
+
+The list of unused images shows why each kept image was kept. Deleting a single image still works for any image.
+
+### Improved: Auto-restart
+
+- **Cooldown is respected.** A container that turns unhealthy again during the cooldown is restarted when the cooldown is over, if it is still unhealthy.
+- **A limit that stops.** After the set number of restarts without recovery, Constat stops the container, marks it in the table and sends a message to Discord and Gotify. Set the limit to 0 to keep trying without end.
+- **A fresh start after recovery.** The count starts over once the container has stayed healthy for a full cooldown.
+
+### Changed
+
+- **Text size** under **Config > Display**: Compact, Default, Large or Larger, saved per browser.
+- **Search by label:** type `label:heal` in the search field to see the containers that have a label with `heal` in its name, like `docker ps --filter label=heal` (#2).
+- **The default time zone is UTC** instead of Europe/Oslo. Unraid passes your own time zone to the container; with plain Docker, set `TZ`, for example `TZ=Europe/Berlin`.
+- **Support Constat:** a Support link next to the version opens a section at the bottom of **Config** with GitHub Sponsors and Ko-fi.
+
+### Fixed
+
+- **Unhealthy containers are restarted once.** Two parts of Constat could both restart the same container, sometimes stopping it right after the other part had restarted it.
+- **`MAX_RESTARTS=0` means no limit,** as the config file says. It used to count as 3.
+- **Containers in `EXCLUDE_CONTAINERS` are no longer restarted,** and a custom `RESTART_LABEL` in `constat.conf` is used.
+- **The unused-images cleanup no longer removes images that are still needed.** Images built on the host could be removed while a container still ran an older copy of them.
+- **Gotify on your local network works for every message.** The Gotify test button, and messages sent by the Web UI part of Constat, were refused when the Gotify server had a local address.
+- **Leftover temporary files** from interrupted saves are removed when Constat starts.
+
+### Security
+
+- Built on Alpine 3.25, and system packages are updated when the image is built. This picks up the current OpenSSL fixes that security scanners flag in v0.9.22.
+- Built with Go 1.27.4, which fixes a crash in Go's HTTP server.
+
 ## v0.9.22
 
 Security maintenance.

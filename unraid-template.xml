@@ -9,39 +9,31 @@
   </Branch>
   <Branch>
     <Tag>dev</Tag>
-    <TagDescription>Development builds — may contain bugs or breaking changes</TagDescription>
+    <TagDescription>Development builds, may contain bugs or breaking changes</TagDescription>
   </Branch>
   <Network>bridge</Network>
   <Shell>bash</Shell>
   <Privileged>false</Privileged>
   <Support>https://discordapp.com/channels/492590071455940612/1486391669384417300</Support>
   <Project>https://github.com/ProphetSe7en/constat</Project>
-  <Overview>Docker container monitor with web UI — live stats, health tracking, auto-restart, memory monitoring, log viewer, and container sequences. The Web UI requires first-run login setup (Radarr/Sonarr-style authentication); LAN devices bypass by default. Most configuration lives in /config/constat.conf.</Overview>
+  <Overview>Watch your Docker containers from the browser: live stats, health, logs, auto-restart and notifications. Sequences start and stop groups of containers in order. The first visit asks you to create a login; devices on your local network skip it by default.</Overview>
   <Category>Tools:</Category>
+  <ReadMe>https://raw.githubusercontent.com/prophetse7en/constat/main/README.md</ReadMe>
   <WebUI>http://[IP]:[PORT:7890]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/prophetse7en/unraid-templates/main/constat.xml</TemplateURL>
   <Icon>https://raw.githubusercontent.com/prophetse7en/constat/main/icon.png</Icon>
-  <Date>2026-04-24</Date>
   <Changes>
-### 2026-04-24
-- v0.9.19: Memory-leak fix — phantom containers (Docker one-shots with auto-generated names like `admiring_hofstadter`) were kept in stats history forever. On systems that run many one-shots, this was 60%+ of Constat's RAM. Fixed via `destroy` event handler + startup prune + hourly safety-net scan. Expect a one-time RAM drop of ~100 MiB on first boot after upgrade.
-### 2026-04-23
-- v0.9.18: Fleet-drift closeout — T76/T77/T79/T80/H4 security-baseline fixes surfaced by vpn-gateway v1.4.0 review. No new features, no breaking changes.
-### 2026-04-19
-- v0.9.17: **Breaking change** — authentication now required, first boot redirects to /setup. Login + password (bcrypt), API key for Homepage/scripts, CSRF, SSRF guards on outbound notifications, security headers, env-var lock for Trusted Networks/Proxies. Atomic writes for state files. Log-injection guards. Full changelog in GitHub repo.
-### 2026-04-15
-- v0.9.16: Private registry login for update checks (Docker Hub, GHCR, ghcr.io/prophetse7en, private registries).
-### 2026-04-12
-- v0.9.15: Mobile update indicator (orange name + Outdated badge in expanded detail).
+For release notes and full version history, see the changelog on GitHub:
+https://github.com/ProphetSe7en/constat/blob/main/CHANGELOG.md
   </Changes>
   <ExtraParams/>
   <PostArgs/>
-  <DonateText/>
-  <DonateLink/>
+  <DonateText>Constat is free and open source. If you like it, you can support its development on Ko-fi.</DonateText>
+  <DonateLink>https://ko-fi.com/prophetse7en</DonateLink>
   <Requires/>
   <Config Name="WebUI" Target="7890" Default="7890" Mode="tcp" Description="Web UI port" Type="Port" Display="always" Required="true" Mask="false">7890</Config>
   <Config Name="Docker Socket" Target="/var/run/docker.sock" Default="/var/run/docker.sock" Mode="rw" Description="Docker socket for container monitoring and auto-restart" Type="Path" Display="always" Required="true" Mask="false">/var/run/docker.sock</Config>
-  <Config Name="Config Path" Target="/config" Default="/mnt/user/appdata/constat" Mode="rw" Description="Config directory — edit constat.conf for all settings" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/constat</Config>
+  <Config Name="Config Path" Target="/config" Default="/mnt/user/appdata/constat" Mode="rw" Description="Settings, login, sequences and stats history. Most settings are in constat.conf." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/constat</Config>
   <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="User ID for file ownership" Type="Variable" Display="always" Required="false" Mask="false">99</Config>
   <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Group ID for file ownership" Type="Variable" Display="always" Required="false" Mask="false">100</Config>
   <Config Name="UMASK" Target="UMASK" Default="002" Mode="" Description="File creation mask" Type="Variable" Display="always" Required="false" Mask="false">002</Config>

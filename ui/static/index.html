@@ -22,6 +22,18 @@
   .header-left { display: flex; align-items: center; gap: 12px; }
   .header-left svg { width: 28px; height: 28px; }
   .header-left h1 { font-size: 20px; font-weight: 600; }
+  /* Support link: muted on purpose, leads to Config > Support. No banners or reminders. */
+  .support-link { display: inline-flex; align-items: center; gap: 3px; color: #6e7681; text-decoration: none; cursor: pointer; vertical-align: bottom; }
+  .header-left .support-link svg { width: 11px; height: 11px; color: #f85149; opacity: 0.6; }
+  .support-link:hover { color: #c9d1d9; }
+  .header-left .support-link:hover svg { opacity: 1; }
+  .support-pop-text { font-size: 12px; color: #8b949e; line-height: 1.5; }
+  .support-pop-links { display: flex; gap: 8px; margin-top: 12px; }
+  .support-pop-btn { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; font-size: 12px; color: #c9d1d9; background: #21262d; border: 1px solid #30363d; border-radius: 6px; text-decoration: none; }
+  .support-pop-btn:hover { border-color: #58a6ff; color: #e6edf3; }
+  .support-pop-btn svg { width: 14px; height: 14px; color: #f85149; }
+  .config-section-support svg { width: 13px; height: 13px; color: #f85149; opacity: 0.7; margin-right: 6px; vertical-align: -1px; }
+  .support-pop-note { font-size: 11px; color: #6e7681; margin-top: 10px; }
   .header-stats { display: flex; gap: 20px; font-size: 13px; color: #8b949e; margin-left: 20px; padding-left: 20px; border-left: 1px solid #30363d; }
   .header-user { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 12px; color: #8b949e; }
   /* Disable-auth modal — explicit top/right/bottom/left + flex centering.
@@ -929,7 +941,7 @@
       </svg>
       <div>
         <h1 style="line-height:1">Constat</h1>
-        <div style="font-size:10px;color:#484f58;font-weight:400;margin-top:1px"><span x-text="config?.version ? 'v' + config.version : ''"></span> <span x-show="config?.version">&middot;</span> Built by <a href="https://github.com/ProphetSe7en" target="_blank" rel="noopener" style="color:#484f58;text-decoration:none" onmouseover="this.style.color='#58a6ff'" onmouseout="this.style.color='#484f58'">ProphetSe7en</a></div>
+        <div style="font-size:10px;color:#484f58;font-weight:400;margin-top:1px"><span x-text="config?.version ? 'v' + config.version : ''"></span> <span x-show="config?.version">&middot;</span> Built by <a href="https://github.com/ProphetSe7en" target="_blank" rel="noopener" style="color:#484f58;text-decoration:none" onmouseover="this.style.color='#58a6ff'" onmouseout="this.style.color='#484f58'">ProphetSe7en</a> &middot; <a href="#" class="support-link" title="Support Constat" @click.prevent="openSupport()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>Support</a></div>
       </div>
       <!-- Mobile view toggle -->
       <button class="mobile-toggle-btn" :class="{ active: mobileView }" @click="toggleMobileView()" :title="mobileView ? 'Switch to desktop view' : 'Switch to mobile view'">
@@ -1302,7 +1314,7 @@
         <span>Groups</span>
       </div>
       <div class="search-wrap">
-        <input type="text" class="search" placeholder="Search... (space = OR)" x-model="searchQuery">
+        <input type="text" class="search" placeholder="Search... (space = OR)" title="Search by name or image. label:heal finds containers with a label whose name contains heal. A space between words means OR." x-model="searchQuery">
         <button class="search-clear" x-show="searchQuery" @click="searchQuery = ''" title="Clear search">&times;</button>
       </div>
     </div>
@@ -1387,7 +1399,7 @@
                       <span style="font-size:11px"><span :style="row.group._running > 0 ? 'color:#3fb950' : 'color:#8b949e'" x-text="row.group._running"></span><span style="color:#8b949e" x-text="'/' + row.group._total + ' running'"></span></span>
                       <span x-show="row.group._unhealthy > 0" style="font-size:10px;padding:1px 6px;border-radius:3px;background:#3d1f1f;color:#f85149;margin-left:4px" x-text="row.group._unhealthy + ' unhealthy'"></span>
                       <span x-show="row.group._missing > 0" style="font-size:10px;padding:1px 6px;border-radius:3px;background:#3d2e10;color:#d29922;margin-left:4px" :title="'Not installed: ' + (row.group._missingNames || []).join(', ')" x-text="row.group._missing + ' missing'"></span>
-                      <div x-show="row.group.seqId && (seqIsRunningSeq(row.group.seqId) || seqQueuedFor(row.group.seqId))" style="font-size:10px;color:#d29922;margin-top:2px" x-text="seqIsRunningSeq(row.group.seqId) ? 'Running now' : 'In the queue'"></div>
+                      <div x-show="row.group.seqId && (seqIsRunningSeq(row.group.seqId) || seqQueuedFor(row.group.seqId).length > 0)" style="font-size:10px;color:#d29922;margin-top:2px" x-text="seqIsRunningSeq(row.group.seqId) ? 'Running now' : 'In the queue'"></div>
                     </td>
                     <template x-if="config && config.memoryWatch && config.memoryWatch.length > 0"><td></td></template>
                     <template x-if="config && config.updateCheckEnabled === 'true'"><td>
@@ -1583,10 +1595,10 @@
                         </div>
                         <!-- Group actions -->
                         <div class="detail-controls" style="margin-top:12px">
-                          <div x-show="row.group.seqId" style="display:flex;gap:8px">
+                          <div style="gap:8px" :style="{ display: row.group.seqId ? 'flex' : 'none' }">
                             <button class="detail-btn" @click.stop="seqOpenInTab(row.group.seqId)">&#9998; Edit in the Sequences tab</button>
                           </div>
-                          <div x-show="!row.group.seqId" style="display:flex;gap:8px">
+                          <div style="gap:8px" :style="{ display: !row.group.seqId ? 'flex' : 'none' }">
                             <button x-show="row.group._running > 0" class="detail-btn btn-stop" @click.stop="groupActionConfirm = { action: 'stop', group: row.group }">
                               <span class="icon-stop"></span> Stop All
                             </button>
@@ -1907,7 +1919,7 @@
                           <template x-if="!chartLoading && chartData && chartData.length > 1">
                             <div>
                               <!-- Combined chart with dual Y-axis -->
-                              <div x-show="mainChartActive()" style="display:flex;align-items:stretch;height:160px">
+                              <div style="align-items:stretch;height:160px" :style="{ display: mainChartActive() ? 'flex' : 'none' }">
                                 <!-- CPU Y-axis (left) -->
                                 <div x-show="chartShowCpu" style="width:44px;flex-shrink:0;position:relative">
                                   <template x-for="tick in chartScaleFor('cpu').ticks" :key="'cpuY-'+tick.label">
@@ -1949,7 +1961,7 @@
                                 </div>
                               </div>
                               <!-- Time labels -->
-                              <div x-show="mainChartActive()" style="display:flex;justify-content:space-between;font-size:10px;color:#484f58;margin-top:4px" :style="{ marginLeft: chartShowCpu ? '44px' : '0', marginRight: chartShowRam ? '52px' : '0' }">
+                              <div style="justify-content:space-between;font-size:10px;color:#484f58;margin-top:4px" :style="{ display: mainChartActive() ? 'flex' : 'none', marginLeft: chartShowCpu ? '44px' : '0', marginRight: chartShowRam ? '52px' : '0' }">
                                 <template x-for="idx in chartTimeLabelIndices()" :key="'tl-'+idx">
                                   <span x-text="chartTimeLabel(chartData[idx])"></span>
                                 </template>
@@ -3568,6 +3580,18 @@
             </div>
           </div>
 
+          <!-- Support: reached from the Support link in the header. -->
+          <div class="config-section" id="cfg-support">
+            <div class="config-section-header config-section-support" @click="configSections.support = !configSections.support">
+              <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>Support Constat</span>
+              <span class="arrow" x-text="configSections.support ? '&#9660;' : '&#9654;'"></span>
+            </div>
+            <div class="config-section-body" x-show="configSections.support" x-transition>
+              <div class="support-pop-text">Constat is free and open source. If you like it and want to support its development, you can do so once or monthly.</div>
+              <div class="support-pop-links"><a class="support-pop-btn" href="https://github.com/sponsors/ProphetSe7en" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>GitHub Sponsors</a><a class="support-pop-btn" href="https://ko-fi.com/prophetse7en" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2v2"/><path d="M14 2v2"/><path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/><path d="M6 2v2"/></svg>Ko-fi</a></div><div class="support-pop-note">Ko-fi works without a GitHub account: card, Apple Pay or Google Pay.</div>
+            </div>
+          </div>
+
           <!-- Save bar -->
           <div class="save-bar">
             <button class="save-btn" @click="saveConfig()" :disabled="configSaving || !configDirty">
@@ -3954,7 +3978,7 @@
               <option value="continue">Go on with the next sequence</option>
               <option value="retry">Try again</option>
             </select>
-            <div x-show="seqForm.onChainFailure === 'retry'" style="margin-top:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <div style="margin-top:8px;align-items:center;gap:8px;flex-wrap:wrap" :style="{ display: seqForm.onChainFailure === 'retry' ? 'flex' : 'none' }">
               <span class="sq-dim">Up to</span>
               <input type="number" min="1" max="10" x-model.number="seqForm.chainRetries" style="width:60px">
               <span class="sq-dim">more tries,</span>
@@ -4365,7 +4389,7 @@ function app() {
     configDirty: false,
     configError: '',
     configSuccess: '',
-    configSections: { discord: false, gotify: false, behavior: false, display: false, restart: false, security: false },
+    configSections: { discord: false, gotify: false, behavior: false, display: false, restart: false, security: false, support: false },
     // Security section state
     securityApiKey: '',
     securityApiKeyVisible: false,
@@ -4606,6 +4630,13 @@ function app() {
       setInterval(() => this.mwatchTimerTick++, 1000);
     },
 
+    // Header Support link: open the Support section at the bottom of Config.
+    openSupport() {
+      this.switchTab('config');
+      this.configSections.support = true;
+      this.$nextTick(() => document.getElementById('cfg-support')?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+    },
+
     switchTab(tab) {
       const prev = this.activeTab;
       this.activeTab = tab;
@@ -4762,10 +4793,16 @@ function app() {
       }
 
       if (this.searchQuery) {
-        const terms = this.searchQuery.toLowerCase().split(/\s+/).filter(t => t);
-        list = list.filter(c => {
+        const terms = this.searchQuery.toLowerCase().split(/\s+/).filter(t => t && t !== 'label:');
+        if (terms.length) list = list.filter(c => {
           const name = c.name.toLowerCase(), img = c.image.toLowerCase();
-          return terms.some(t => name.includes(t) || img.includes(t));
+          return terms.some(t => {
+            if (t.startsWith('label:')) {
+              const want = t.slice(6);
+              return !!want && (c.labelKeys || []).some(k => k.toLowerCase().includes(want));
+            }
+            return name.includes(t) || img.includes(t);
+          });
         });
       }
 
