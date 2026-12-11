@@ -19,8 +19,9 @@
 
   /* Header */
   .header { background: #161b22; border-bottom: 1px solid #30363d; padding: 16px 24px; display: flex; align-items: center; gap: 0; }
-  .header-left { display: flex; align-items: center; gap: 12px; }
-  .header-left svg { width: 28px; height: 28px; }
+  .header-left { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
+  .header-sub { font-size: 10px; color: #484f58; font-weight: 400; margin-top: 2px; white-space: nowrap; line-height: 1.35; }
+  .header-logo { width: 34px; height: 34px; display: block; }
   .header-left h1 { font-size: 20px; font-weight: 600; }
   /* Support link: muted on purpose, leads to Config > Support. No banners or reminders. */
   .support-link { display: inline-flex; align-items: center; gap: 3px; color: #6e7681; text-decoration: none; cursor: pointer; vertical-align: bottom; }
@@ -34,8 +35,8 @@
   .support-pop-btn svg { width: 14px; height: 14px; color: #f85149; }
   .config-section-support svg { width: 13px; height: 13px; color: #f85149; opacity: 0.7; margin-right: 6px; vertical-align: -1px; }
   .support-pop-note { font-size: 11px; color: #6e7681; margin-top: 10px; }
-  .header-stats { display: flex; gap: 20px; font-size: 13px; color: #8b949e; margin-left: 20px; padding-left: 20px; border-left: 1px solid #30363d; }
-  .header-user { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 12px; color: #8b949e; }
+  .header-stats { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; min-width: 0; font-size: 13px; color: #8b949e; margin-left: 20px; padding-left: 20px; border-left: 1px solid #30363d; }
+  .header-user { margin-left: auto; padding-left: 16px; flex-shrink: 0; display: flex; align-items: center; gap: 8px; font-size: 12px; color: #8b949e; }
   /* Disable-auth modal — explicit top/right/bottom/left + flex centering.
      Avoid "inset" shorthand which doesn't play well with some CSS frameworks
      that override layout properties via class selectors.
@@ -72,7 +73,7 @@
     .header-user-name { display: none; } /* keep icon/button only on narrow screens */
     .header-user-btn { padding: 3px 8px; font-size: 10px; }
   }
-  .header-stats .stat { display: flex; align-items: center; gap: 6px; }
+  .header-stats .stat { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
   .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
   .dot-green { background: #3fb950; }
   .dot-red { background: #f85149; }
@@ -86,8 +87,8 @@
   .header-res.res-cpu .stat-num { min-width: 42px; }
   .header-res.res-ram .stat-num { min-width: 58px; }
   .header-res.res-net .stat-num { min-width: 64px; }
-  .header-live { display: flex; align-items: center; gap: 4px; font-size: 11px; color: #3fb950; border-left: 1px solid #30363d; padding-left: 16px; margin-left: 4px; }
-  .header-live .live-dot-sm { width: 5px; height: 5px; background: #3fb950; border-radius: 50%; animation: pulse 2s infinite; }
+  .header-reconnect { display: flex; align-items: center; gap: 5px; font-size: 11px; color: #d29922; margin-left: 16px; white-space: nowrap; flex-shrink: 0; }
+  .header-reconnect .reconnect-dot { width: 6px; height: 6px; background: #d29922; border-radius: 50%; animation: pulse 1s infinite; }
   .header-view-toggle { display: flex; align-items: center; gap: 2px; margin-left: 8px; padding-left: 12px; border-left: 1px solid #30363d; }
   .header-view-btn-sm { width: 20px; height: 20px; border-radius: 3px; border: 1px solid #30363d; background: transparent; color: #484f58; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: all 0.15s; padding: 0; }
   .header-view-btn-sm:hover { color: #8b949e; }
@@ -936,12 +937,10 @@
   <!-- Header -->
   <div class="header">
     <div class="header-left">
-      <svg viewBox="0 0 24 24" fill="none" stroke="#58a6ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-      </svg>
+      <img src="/icon.png" alt="" class="header-logo">
       <div>
         <h1 style="line-height:1">Constat</h1>
-        <div style="font-size:10px;color:#484f58;font-weight:400;margin-top:1px"><span x-text="config?.version ? 'v' + config.version : ''"></span> <span x-show="config?.version">&middot;</span> Built by <a href="https://github.com/ProphetSe7en" target="_blank" rel="noopener" style="color:#484f58;text-decoration:none" onmouseover="this.style.color='#58a6ff'" onmouseout="this.style.color='#484f58'">ProphetSe7en</a> &middot; <a href="#" class="support-link" title="Support Constat" @click.prevent="openSupport()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>Support</a></div>
+        <div class="header-sub"><span x-text="config?.version ? 'v' + config.version : ''"></span> <span x-show="config?.version">&middot;</span> Built by <a href="https://github.com/ProphetSe7en" target="_blank" rel="noopener" style="color:#484f58;text-decoration:none" onmouseover="this.style.color='#58a6ff'" onmouseout="this.style.color='#484f58'">ProphetSe7en</a><br><a href="#" class="support-link" title="Support the project" @click.prevent="openSupport()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>Support project</a></div>
       </div>
       <!-- Mobile view toggle -->
       <button class="mobile-toggle-btn" :class="{ active: mobileView }" @click="toggleMobileView()" :title="mobileView ? 'Switch to desktop view' : 'Switch to mobile view'">
@@ -970,12 +969,10 @@
       <div class="stat"><span class="dot dot-red"></span> <span class="stat-num" x-text="summary.unhealthy"></span> unhealthy</div>
       <div class="stat"><span class="dot dot-yellow"></span> <span class="stat-num" x-text="summary.noCheck"></span> no health</div>
       <div class="stat"><span class="dot dot-grey"></span> <span class="stat-num" x-text="summary.stopped"></span> stopped</div>
-      <div class="header-live" x-show="statsSSEConnected">
-        <span class="live-dot-sm"></span> Live
-      </div>
     </div>
-    <div class="header-live" x-show="mobileView && statsSSEConnected" style="border:none;margin:0;padding:0">
-      <span class="live-dot-sm"></span> Live
+    <!-- Only shown when the live stats connection drops; silent while it works. -->
+    <div class="header-reconnect" x-show="statsSSELost" x-cloak title="Lost the live connection to Constat. Numbers are paused until it comes back.">
+      <span class="reconnect-dot"></span> Reconnecting&hellip;
     </div>
     <!-- User menu (username + logout). Visible when authenticated via session.
          LAN users on local-bypass see a muted "Local" badge instead. -->
@@ -4507,6 +4504,7 @@ function app() {
     // Stats SSE
     statsSSE: null,
     statsSSEConnected: false,
+    statsSSELost: false,
     hostCpus: 0,
     hostMemory: 0,
     totalCpu: 0,
@@ -5996,7 +5994,7 @@ function app() {
     connectStatsSSE() {
       this.disconnectStatsSSE();
       this.statsSSE = new EventSource('/api/stats/stream');
-      this.statsSSE.onopen = () => { this.statsSSEConnected = true; };
+      this.statsSSE.onopen = () => { this.statsSSEConnected = true; this.statsSSELost = false; };
       this.statsSSE.onmessage = (msg) => {
         try {
           const batch = JSON.parse(msg.data);
@@ -6141,6 +6139,7 @@ function app() {
       };
       this.statsSSE.onerror = () => {
         this.statsSSEConnected = false;
+        this.statsSSELost = true;
         // Auto-reconnect after 5s
         setTimeout(() => {
           if (!this.statsSSEConnected) this.connectStatsSSE();

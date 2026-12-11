@@ -66,7 +66,8 @@ The list of unused images shows why each kept image was kept. Deleting a single 
 - **Text size** under **Config > Display**: Compact, Default, Large or Larger, saved per browser.
 - **Search by label:** type `label:heal` in the search field to see the containers that have a label with `heal` in its name, like `docker ps --filter label=heal` (#2).
 - **The default time zone is UTC** instead of Europe/Oslo. Unraid passes your own time zone to the container; with plain Docker, set `TZ`, for example `TZ=Europe/Berlin`.
-- **Support Constat:** a Support link next to the version opens a section at the bottom of **Config** with GitHub Sponsors and Ko-fi.
+- **Support Constat:** a Support project link under the version opens a section at the bottom of **Config** with GitHub Sponsors and Ko-fi.
+- **Header:** shows the Constat app icon. The permanent Live badge is gone; instead a Reconnecting notice appears when the live connection to Constat drops.
 
 ### Fixed
 
