@@ -119,6 +119,10 @@ func (ic *ImageCleaner) check(ctx context.Context) {
 }
 
 func (ic *ImageCleaner) runCleanup(ctx context.Context, orphans, unused, volumes, dryRun bool) {
+	// Waits for a container update to finish.
+	ic.app.imageWork.Lock()
+	defer ic.app.imageWork.Unlock()
+
 	cleanupCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
 
@@ -169,7 +173,7 @@ func (ic *ImageCleaner) runCleanup(ctx context.Context, orphans, unused, volumes
 				return
 			}
 			for _, v := range vols {
-				if v.Status == "unused" {
+				if v.Status == "unused" && v.Anonymous {
 					result.VolumesDeleted++
 				}
 			}
@@ -206,9 +210,9 @@ func (ic *ImageCleaner) runCleanup(ctx context.Context, orphans, unused, volumes
 			log.Printf("Cleanup: error removing unused images: %v", err)
 		}
 	}
-	// Prune unused volumes
+	// Prune unused volumes without a name
 	if volumes {
-		report, err := ic.docker.VolumesPrune(cleanupCtx, filters.NewArgs())
+		report, err := ic.docker.VolumesPrune(cleanupCtx, anonymousVolumes())
 		if err != nil {
 			result.Error = fmt.Sprintf("volume prune: %v", err)
 			log.Printf("Cleanup: error pruning volumes: %v", err)

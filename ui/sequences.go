@@ -246,6 +246,8 @@ type SequenceExecutor struct {
 	// start its next run. Counts as busy, so nothing jumps the queue in
 	// between. Guarded by mu.
 	draining bool
+	// held is set while containers are being updated. Runs wait in the queue.
+	held bool
 	// runs is the finished-run history per sequence, newest first.
 	// Guarded by mu; saved with the sequences.
 	runs        map[string][]SeqRunRecord
@@ -1731,7 +1733,27 @@ func (se *SequenceExecutor) checkChainLocked(id, then string) error {
 // busyLocked reports whether a run is going or the queue is about to start
 // one. Caller holds se.mu.
 func (se *SequenceExecutor) busyLocked() bool {
-	return se.draining || (se.execution != nil && se.execution.Status == "running")
+	return se.held || se.draining || (se.execution != nil && se.execution.Status == "running")
+}
+
+// TryHold keeps new runs waiting in the queue until ReleaseHold. It reports
+// false when a run is going, and holds nothing then.
+func (se *SequenceExecutor) TryHold() bool {
+	se.mu.Lock()
+	defer se.mu.Unlock()
+	if se.busyLocked() {
+		return false
+	}
+	se.held = true
+	return true
+}
+
+// ReleaseHold ends TryHold and starts what came in meanwhile.
+func (se *SequenceExecutor) ReleaseHold() {
+	se.mu.Lock()
+	se.held = false
+	se.mu.Unlock()
+	se.startNextQueued()
 }
 
 func (se *SequenceExecutor) findLocked(id string) *Sequence {
@@ -1824,7 +1846,7 @@ func (se *SequenceExecutor) Dequeue(qid string) bool {
 func (se *SequenceExecutor) startNextQueued() {
 	se.mu.Lock()
 	se.draining = false
-	if len(se.queue) == 0 || (se.execution != nil && se.execution.Status == "running") {
+	if se.held || len(se.queue) == 0 || (se.execution != nil && se.execution.Status == "running") {
 		se.mu.Unlock()
 		return
 	}

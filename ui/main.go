@@ -27,6 +27,9 @@ import (
 var staticFiles embed.FS
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == unraidHelperArg {
+		os.Exit(unraidHelperMain(os.Args[2:]))
+	}
 	port := "7890"
 
 	restartLabel := os.Getenv("RESTART_LABEL")
@@ -107,6 +110,9 @@ func main() {
 	app.loadRestartDisabled()
 	restartMgr.eligible = app.autoRestartEligible
 	restartMgr.setStatus = statsCollector.SetContainerStatus
+	app.unraid = isUnraid(info)
+	app.updater = NewContainerUpdater(app, cli)
+	app.updater.Recover(ctx)
 	go restartMgr.Run(ctx)
 
 	// Start Docker event watcher
@@ -156,6 +162,7 @@ func main() {
 	updateChecker := NewUpdateChecker(cli, registryStore)
 	app.updateChecker = updateChecker
 	go updateChecker.Run(ctx)
+	go app.updater.RunSchedule(ctx)
 
 	// Set up HTTP routes
 	mux := http.NewServeMux()
@@ -164,9 +171,16 @@ func main() {
 	mux.HandleFunc("GET /api/summary", app.handleSummary)
 	mux.HandleFunc("GET /api/containers", app.handleListContainers)
 	mux.HandleFunc("GET /api/containers/{id}/stats", app.handleContainerStats)
-	mux.HandleFunc("POST /api/containers/{id}/start", app.handleStartContainer)
-	mux.HandleFunc("POST /api/containers/{id}/stop", app.handleStopContainer)
-	mux.HandleFunc("POST /api/containers/{id}/restart", app.handleRestartContainer)
+	mux.HandleFunc("POST /api/containers/{id}/start", app.notWhileUpdating(app.handleStartContainer))
+	mux.HandleFunc("POST /api/containers/{id}/stop", app.notWhileUpdating(app.handleStopContainer))
+	mux.HandleFunc("POST /api/containers/{id}/restart", app.notWhileUpdating(app.handleRestartContainer))
+	mux.HandleFunc("GET /api/containers/{id}/update", app.handlePreviewContainerUpdate)
+	mux.HandleFunc("POST /api/containers/{id}/update", app.handleStartContainerUpdate)
+	mux.HandleFunc("GET /api/container-update", app.handleContainerUpdateStatus)
+	mux.HandleFunc("GET /api/container-updates", app.handlePreviewUpdates)
+	mux.HandleFunc("POST /api/container-updates", app.handleStartUpdates)
+	mux.HandleFunc("POST /api/container-updates/stop", app.handleStopUpdates)
+	mux.HandleFunc("GET /api/auto-update", app.handleAutoUpdateInfo)
 	mux.HandleFunc("GET /api/health-suggestions", app.handleHealthSuggestions)
 	mux.HandleFunc("GET /api/events", app.handleListEvents)
 	mux.HandleFunc("POST /api/events", app.handlePostEvent)
@@ -179,9 +193,9 @@ func main() {
 	mux.HandleFunc("GET /api/containers/{id}/config", app.handleContainerConfig)
 	mux.HandleFunc("GET /api/containers/{id}/logs/stream", app.handleLogsSSE)
 	mux.HandleFunc("GET /api/containers/{id}/logs/tail", app.handleLogsTail)
-	mux.HandleFunc("POST /api/containers/{id}/kill", app.handleKillContainer)
-	mux.HandleFunc("POST /api/containers/{id}/pause", app.handlePauseContainer)
-	mux.HandleFunc("POST /api/containers/{id}/unpause", app.handleUnpauseContainer)
+	mux.HandleFunc("POST /api/containers/{id}/kill", app.notWhileUpdating(app.handleKillContainer))
+	mux.HandleFunc("POST /api/containers/{id}/pause", app.notWhileUpdating(app.handlePauseContainer))
+	mux.HandleFunc("POST /api/containers/{id}/unpause", app.notWhileUpdating(app.handleUnpauseContainer))
 	mux.HandleFunc("GET /api/stats/stream", app.handleStatsSSE)
 
 	// Network topology
@@ -481,6 +495,11 @@ type App struct {
 	// WriteConfig and the second write clobbers the first. One save at a time
 	// closes the race.
 	configMu sync.Mutex
+	updater  *ContainerUpdater
+	unraid   bool // the Docker host runs Unraid
+	// imageWork is held by whatever pulls or deletes images, so cleanup
+	// never removes an image an update is about to use.
+	imageWork sync.Mutex
 }
 
 func (app *App) loadRestartDisabled() {

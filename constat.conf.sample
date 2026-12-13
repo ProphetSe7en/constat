@@ -138,6 +138,26 @@ CLEANUP_KEEP=""
 # Dry run: log what would be deleted without actually removing anything
 IMAGE_CLEANUP_DRY_RUN="true"
 
+#=== AUTOMATIC UPDATES =======================================================#
+# Update containers at a set time. Needs update checks to be on (Tools >
+# Image Updates). Stopped containers are left alone, and a version that did
+# not work is not tried again.
+AUTO_UPDATE_ENABLED="false"
+AUTO_UPDATE_TIME="04:00"
+
+# Days to run, for example "mon,thu". Empty = every day.
+AUTO_UPDATE_DAYS=""
+
+# "only" updates the containers in AUTO_UPDATE_ONLY. "except" updates all
+# containers but the ones in AUTO_UPDATE_EXCEPT. Names separated by commas.
+AUTO_UPDATE_MODE="only"
+AUTO_UPDATE_ONLY=""
+AUTO_UPDATE_EXCEPT=""
+
+# Unraid only: let the Docker page show a container as up to date after
+# Constat has updated it.
+UNRAID_STATUS="false"
+
 #=== DISPLAY =================================================================#
 # Timezone for timestamps in Discord notifications and web UI charts.
 # Uses TZ database names (e.g., "Europe/Oslo", "America/New_York", "UTC").

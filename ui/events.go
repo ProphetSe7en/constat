@@ -238,6 +238,11 @@ func (app *App) processDockerEvent(msg events.Message) {
 		return
 	}
 
+	// The stops and starts of an update are not news. Its result is.
+	if msg.Action != "destroy" && app.updater.ignoresEvent(name, string(msg.Action)) {
+		return
+	}
+
 	var event *Event
 
 	switch msg.Action {

@@ -25,6 +25,16 @@ import (
 // Caller is responsible for any subsequent os.Chown — rename preserves the
 // inode's uid/gid from the tmp file, which is whatever umask gave us.
 func atomicWriteFile(path string, data []byte, mode os.FileMode) error {
+	return writeFileAtomic(path, data, mode, false)
+}
+
+// durableWriteFile is atomicWriteFile for a file that must also survive a
+// power cut right afterwards: the content is on disk before the rename.
+func durableWriteFile(path string, data []byte, mode os.FileMode) error {
+	return writeFileAtomic(path, data, mode, true)
+}
+
+func writeFileAtomic(path string, data []byte, mode os.FileMode, flush bool) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return fmt.Errorf("atomic-write: mkdir %s: %w", dir, err)
@@ -38,11 +48,29 @@ func atomicWriteFile(path string, data []byte, mode os.FileMode) error {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("atomic-write: write tmp %s: %w", tmp, err)
 	}
+	if flush {
+		if err := syncPath(tmp); err != nil {
+			_ = os.Remove(tmp)
+			return fmt.Errorf("atomic-write: flush %s: %w", tmp, err)
+		}
+	}
 	if err := os.Rename(tmp, path); err != nil {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("atomic-write: rename %s→%s: %w", tmp, path, err)
 	}
+	if flush {
+		_ = syncPath(dir) // not every filesystem can flush a folder
+	}
 	return nil
+}
+
+func syncPath(path string) error {
+	f, err := os.Open(path) // #nosec G304 -- path is built by the caller above
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
 }
 
 // atomicTmpName matches the temp files atomicWriteFile creates:

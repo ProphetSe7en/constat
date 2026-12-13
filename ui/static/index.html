@@ -130,9 +130,9 @@
   thead { position: sticky; top: 0; z-index: 5; }
   th { text-align: left; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; color: #8b949e; padding: 8px 12px; border-bottom: 1px solid #21262d; background: #0d1117; }
   td { padding: 10px 12px; border-bottom: 1px solid #161b22; font-size: 13px; vertical-align: middle; }
-  col.col-cpu { width: 10%; } col.col-ram { width: 10%; } col.col-net { width: 11%; } col.col-disk { width: 11%; }
+  col.col-cpu { width: 11%; } col.col-ram { width: 12%; } col.col-net { width: 10%; } col.col-disk { width: 9%; }
   col.col-networks { width: 9%; }
-  .has-stats col.col-name { width: 21%; } .has-stats col.col-health { width: 7%; } .has-stats col.col-memory { width: 7%; } .has-stats col.col-restart { width: 6%; } .has-stats col.col-uptime { width: 10%; }
+  .has-stats col.col-name { width: 21%; } .has-stats col.col-health { width: 7%; } .has-stats col.col-memory { width: 7%; } .has-stats col.col-restart { width: 6%; } .has-stats col.col-uptime { width: 9%; }
   .no-stats col.col-name { width: 40%; } .no-stats col.col-health { width: 12%; } .no-stats col.col-memory { width: 10%; } .no-stats col.col-restart { width: 10%; } .no-stats col.col-uptime { width: 12%; } .no-stats col.col-networks { width: 16%; }
   tr:hover td { background: #161b22; }
   tr.expanded td { background: #161b22; border-bottom: none; }
@@ -146,7 +146,7 @@
   .container-name { display: flex; align-items: center; gap: 8px; overflow: hidden; }
   .container-name span { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .container-sub { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
-  .container-state-indicator { font-size: 10px; font-weight: 500; }
+  .container-state-indicator { font-size: 10px; font-weight: 500; white-space: nowrap; flex-shrink: 0; }
   .csi-running { color: #3fb950; }
   .csi-exited, .csi-dead { color: #f85149; }
   .csi-paused { color: #d29922; }
@@ -167,10 +167,15 @@
   .hc-tip { display: none; position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin-top: 4px; background: #1c2128; border: 1px solid #30363d; border-radius: 6px; padding: 8px 10px; font-size: 11px; color: #c9d1d9; white-space: nowrap; z-index: 100; box-shadow: 0 2px 8px rgba(0,0,0,0.4); line-height: 1.5; font-weight: 400; cursor: text; user-select: text; }
   .hc-tip-wrap:hover .hc-tip { display: block; }
 
+  .mem-watch-val { font-size: 11px; white-space: nowrap; }
+
   /* Update badge */
-  .badge-uptodate { background: #0d2818; color: #3fb950; border: 1px solid #1b4721; }
+  /* The normal state stays quiet, so that Outdated stands out. */
+  .badge-update, .badge-uptodate, .badge-unchecked { white-space: nowrap; }
+  .badge-uptodate, .badge-unchecked { padding-left: 0; padding-right: 0; }
+  .badge-uptodate { background: none; color: #8b949e; border: 1px solid transparent; }
   .badge-update { background: #2a1f00; color: #d29922; border: 1px solid #4b3a12; }
-  .badge-unchecked { background: #1c1c1c; color: #636e7b; border: 1px solid #30363d; }
+  .badge-unchecked { background: none; color: #636e7b; border: 1px solid transparent; }
 
   /* Restart label */
   .label-yes { color: #3fb950; }
@@ -180,15 +185,27 @@
   .sparkline-clickable { cursor: pointer; }
 
   /* Metrics */
-  .metric { font-variant-numeric: tabular-nums; }
-  .metric-avg { font-size: 11px; color: #484f58; font-variant-numeric: tabular-nums; margin-top: 1px; }
+  .metric { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .metric-avg { font-size: 11px; color: #484f58; font-variant-numeric: tabular-nums; margin-top: 1px; white-space: nowrap; }
   .metric-bar { width: 60px; height: 4px; background: #21262d; border-radius: 2px; margin-top: 3px; }
   .metric-bar-fill { height: 100%; border-radius: 2px; }
   .cpu-fill { background: #58a6ff; }
   .ram-fill { background: #bc8cff; }
 
   /* Sparkline */
+  /* The numbers keep their width; the curve gives way in a narrow column. */
   .sparkline-wrap { display: flex; align-items: center; gap: 6px; }
+  .sparkline-wrap > div { flex-shrink: 0; }
+  .sparkline { flex: 0 1 60px; min-width: 0; }
+  .sparkline svg { display: block; width: 100%; height: 16px; }
+
+  /* Network and disk rates: one direction per line */
+  .io-rates { font-size: 12px; line-height: 1.4; font-variant-numeric: tabular-nums; }
+  .io-rate { white-space: nowrap; }
+  .io-rates .io-dir { display: inline-block; width: 12px; margin-right: 0; }
+  .io-up { color: #3fb950; }
+  .io-down { color: #d29922; }
+  .io-shared { font-size: 9px; color: #484f58; }
 
   /* Uptime */
   .uptime { color: #8b949e; }
@@ -223,6 +240,8 @@
   .detail-btn.btn-config { color: #bc8cff; border-color: rgba(188,140,255,0.3); }
   .detail-btn.btn-config:hover { background: rgba(188,140,255,0.1); }
   .detail-btn.btn-config.active { background: rgba(188,140,255,0.15); border-color: rgba(188,140,255,0.5); }
+  .detail-btn.btn-update { color: #39c5cf; border-color: rgba(57,197,207,0.3); }
+  .detail-btn.btn-update:hover { background: rgba(57,197,207,0.1); }
   .detail-btn:disabled { opacity: 0.4; cursor: not-allowed; }
   @keyframes btn-spin { to { transform: rotate(360deg); } }
   .btn-spinner { display: inline-block; width: 10px; height: 10px; border: 2px solid rgba(255,255,255,0.2); border-top-color: currentColor; border-radius: 50%; animation: btn-spin 0.8s linear infinite; }
@@ -356,6 +375,8 @@
   .event-badge-net-down { background: #3d1117; color: #f85149; border: 1px solid #5a1e24; }
   .event-badge-net-up { background: #0d2818; color: #3fb950; border: 1px solid #1b4721; }
   /* Sequence event badges */
+  .event-badge-updated { background: #0d2818; color: #3fb950; border: 1px solid #1b4721; }
+  .event-badge-update-failed { background: #3d1117; color: #f85149; border: 1px solid #5a1e24; }
   .event-badge-completed { background: #0d2818; color: #3fb950; border: 1px solid #1b4721; }
   .event-badge-failed { background: #3d1117; color: #f85149; border: 1px solid #5a1e24; }
   .event-badge-aborted { background: #1c1c1c; color: #8b949e; border: 1px solid #30363d; }
@@ -633,6 +654,37 @@
   .sq-stoplist { list-style: none; margin: 0 0 12px; padding: 0; font-size: 12px; }
   .sq-stoplist-stage { color: #8b949e; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; padding-top: 8px; }
   .sq-stoplist-row { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; border-bottom: 1px solid #21262d; }
+  .upd-modal { width: 520px; max-width: 92vw; max-height: 80vh; overflow-y: auto; font-size: 13px; line-height: 1.55; color: #c9d1d9; }
+  .upd-modal h2 { font-size: 16px; font-weight: 600; margin: 0 0 4px; color: #f0f6fc; overflow-wrap: anywhere; }
+  .upd-modal p { margin: 10px 0; }
+  .upd-image { font-size: 12px; color: #8b949e; overflow-wrap: anywhere; }
+  .upd-box { border: 1px solid #30363d; border-radius: 6px; background: #0d1117; padding: 8px 12px; margin: 10px 0; overflow-wrap: anywhere; }
+  .upd-box.bad { border-color: #5a1e24; color: #ff9a9a; }
+  .upd-log { font-family: monospace; font-size: 11px; white-space: pre-wrap; max-height: 200px; overflow-y: auto; color: #8b949e; }
+  .cl-list { max-height: 260px; overflow-y: auto; font-size: 12px; }
+  .cl-list-row { display: flex; gap: 12px; justify-content: space-between; padding: 2px 0; }
+  .cl-list-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cl-list-note { flex-shrink: 0; color: #8b949e; font-variant-numeric: tabular-nums; }
+  .upd-step { display: flex; align-items: center; gap: 10px; margin: 16px 0; font-size: 14px; }
+  .upd-all { padding: 4px 12px; font-size: 12px; border-radius: 16px; white-space: nowrap; }
+  .upd-list { max-height: 46vh; overflow-y: auto; padding: 4px 12px; }
+  .upd-row { display: flex; align-items: flex-start; gap: 10px; padding: 6px 0; border-bottom: 1px solid #21262d; }
+  .upd-row:last-child { border-bottom: none; }
+  .upd-row input { margin: 3px 0 0; flex-shrink: 0; }
+  .upd-row-main { flex: 1; min-width: 0; }
+  .upd-row-name { color: #e1e4e8; font-weight: 500; }
+  .upd-row-note { color: #8b949e; font-size: 12px; }
+  .upd-row-state { flex-shrink: 0; font-size: 12px; color: #8b949e; white-space: nowrap; }
+  .upd-row-state.ok { color: #3fb950; }
+  .upd-row-state.bad { color: #f85149; }
+  .upd-row-state.now { color: #39c5cf; }
+  .au-box { background: #161b22; border: 1px solid #21262d; border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; font-size: 12px; color: #8b949e; }
+  .au-line { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
+  .au-line .sq-seg button { white-space: nowrap; }
+  .au-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 4px 14px; max-height: 240px; overflow-y: auto; border: 1px solid #21262d; border-radius: 6px; background: #0d1117; padding: 8px 12px; }
+  .au-list label { display: flex; align-items: center; gap: 8px; min-width: 0; color: #c9d1d9; cursor: pointer; }
+  .au-list label span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .upd-foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
   .sq-toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: #1c2128; border: 1px solid #30363d; padding: 8px 14px; border-radius: 6px; font-size: 12px; z-index: 130; display: flex; gap: 10px; align-items: center; }
   .seq-wrap { padding: 12px 24px 24px; }
   .seq-toolbar { display: flex; align-items: center; gap: 16px; margin-bottom: 16px; }
@@ -1107,6 +1159,10 @@
       </div>
     </div>
 
+    <div x-show="mobileView && canUpdateAll()" style="padding:8px 12px 0">
+      <button class="detail-btn btn-update" style="width:100%" @click="openUpdateAll()" x-text="updateAllLabel()"></button>
+    </div>
+
     <!-- Mobile container cards -->
     <div class="mobile-cards" x-show="mobileView">
       <template x-for="c in filteredContainers" :key="c.id">
@@ -1259,6 +1315,7 @@
                   &#9654; Start
                 </button>
               </template>
+              <button class="detail-btn btn-update" x-show="canUpdate(c)" @click.stop="openUpdate(c)" x-text="isUpdating(c) ? 'Updating\u2026' : '\u2191 Update'"></button>
             </div>
           </div>
         </div>
@@ -1304,6 +1361,7 @@
           <span class="pill-num" x-text="updateCheckSummary.updates"></span>
           <span>Updates</span>
         </div>
+        <button class="detail-btn btn-update upd-all" x-show="canUpdateAll()" @click="openUpdateAll()" x-text="updateAllLabel()"></button>
       </div>
       <div class="filter-pill" :class="{ active: activeFilter === 'Groups' }" @click="activeFilter = activeFilter === 'Groups' ? 'All' : 'Groups'">
         <span class="pill-dot" style="background:#a371f7"></span>
@@ -1393,15 +1451,15 @@
                       </div>
                     </td>
                     <td>
-                      <span style="font-size:11px"><span :style="row.group._running > 0 ? 'color:#3fb950' : 'color:#8b949e'" x-text="row.group._running"></span><span style="color:#8b949e" x-text="'/' + row.group._total + ' running'"></span></span>
-                      <span x-show="row.group._unhealthy > 0" style="font-size:10px;padding:1px 6px;border-radius:3px;background:#3d1f1f;color:#f85149;margin-left:4px" x-text="row.group._unhealthy + ' unhealthy'"></span>
-                      <span x-show="row.group._missing > 0" style="font-size:10px;padding:1px 6px;border-radius:3px;background:#3d2e10;color:#d29922;margin-left:4px" :title="'Not installed: ' + (row.group._missingNames || []).join(', ')" x-text="row.group._missing + ' missing'"></span>
+                      <span style="font-size:11px;white-space:nowrap"><span :style="row.group._running > 0 ? 'color:#3fb950' : 'color:#8b949e'" x-text="row.group._running"></span><span style="color:#8b949e" x-text="'/' + row.group._total + ' running'"></span></span>
+                      <span x-show="row.group._unhealthy > 0" style="font-size:10px;padding:1px 6px;border-radius:3px;background:#3d1f1f;display:inline-block;white-space:nowrap;color:#f85149;" x-text="row.group._unhealthy + ' unhealthy'"></span>
+                      <span x-show="row.group._missing > 0" style="font-size:10px;padding:1px 6px;border-radius:3px;background:#3d2e10;display:inline-block;white-space:nowrap;color:#d29922;" :title="'Not installed: ' + (row.group._missingNames || []).join(', ')" x-text="row.group._missing + ' missing'"></span>
                       <div x-show="row.group.seqId && (seqIsRunningSeq(row.group.seqId) || seqQueuedFor(row.group.seqId).length > 0)" style="font-size:10px;color:#d29922;margin-top:2px" x-text="seqIsRunningSeq(row.group.seqId) ? 'Running now' : 'In the queue'"></div>
                     </td>
                     <template x-if="config && config.memoryWatch && config.memoryWatch.length > 0"><td></td></template>
                     <template x-if="config && config.updateCheckEnabled === 'true'"><td>
                       <span x-show="row.group.containers.filter(c => updateResults[c.name]?.hasUpdate).length > 0" class="badge badge-update" x-text="row.group.containers.filter(c => updateResults[c.name]?.hasUpdate).length + ' update' + (row.group.containers.filter(c => updateResults[c.name]?.hasUpdate).length !== 1 ? 's' : '')"></span>
-                      <span x-show="Object.keys(updateResults).length > 0 && row.group.containers.filter(c => updateResults[c.name]?.hasUpdate).length === 0" class="badge badge-uptodate">Up to date</span>
+                      <span x-show="Object.keys(updateResults).length > 0 && row.group.containers.filter(c => updateResults[c.name]?.hasUpdate).length === 0" class="badge badge-uptodate" title="No newer images found">Current</span>
                     </td></template>
                     <td></td>
                     <template x-if="config && config.showStats === 'true'"><td>
@@ -1410,8 +1468,8 @@
                           <div class="metric" x-text="row.group._cpuTotal"></div>
                           <div class="metric-avg" x-show="row.group._avgCpu > 0" x-text="'avg ' + row.group._avgCpu.toFixed(1) + '%'"></div>
                         </div>
-                        <span x-show="row.group._stats && row.group._stats.length > 1">
-                          <svg width="60" height="16" viewBox="0 0 60 16" style="flex-shrink:0"><polyline :points="sparklinePoints(row.group._stats, 'c', 0, Math.max(100, ...row.group._stats.map(p => p.c || 0)))" fill="none" stroke="#58a6ff" stroke-width="1.2"/></svg>
+                        <span class="sparkline" x-show="row.group._stats && row.group._stats.length > 1">
+                          <svg viewBox="0 0 60 16" preserveAspectRatio="none"><polyline :points="sparklinePoints(row.group._stats, 'c', 0, Math.max(100, ...row.group._stats.map(p => p.c || 0)))" fill="none" stroke="#58a6ff" stroke-width="1.2"/></svg>
                         </span>
                       </div>
                     </td></template>
@@ -1421,8 +1479,8 @@
                           <div class="metric" x-text="row.group._ramTotal"></div>
                           <div class="metric-avg" x-show="row.group._avgMem > 0" x-text="'avg ' + formatBytes(row.group._avgMem)"></div>
                         </div>
-                        <span x-show="row.group._stats && row.group._stats.length > 1">
-                          <svg width="60" height="16" viewBox="0 0 60 16" style="flex-shrink:0"><polyline :points="sparklinePoints(row.group._stats, 'm', 0, row.group._maxMem)" fill="none" stroke="#bc8cff" stroke-width="1.2"/></svg>
+                        <span class="sparkline" x-show="row.group._stats && row.group._stats.length > 1">
+                          <svg viewBox="0 0 60 16" preserveAspectRatio="none"><polyline :points="sparklinePoints(row.group._stats, 'm', 0, row.group._maxMem)" fill="none" stroke="#bc8cff" stroke-width="1.2"/></svg>
                         </span>
                       </div>
                     </td></template>
@@ -1432,12 +1490,12 @@
                       </div>
                     </td>
                     <template x-if="config && config.showStats === 'true'"><td>
-                      <div style="white-space:nowrap;font-size:12px;font-variant-numeric:tabular-nums">
-                        <span style="color:#3fb950">&#8593;</span> <span x-text="row.group._netTx"></span>
-                        <span style="color:#d29922;margin-left:4px">&#8595;</span> <span x-text="row.group._netRx"></span>
+                      <div class="io-rates">
+                        <div><span class="io-rate"><span class="io-dir io-up">&#8593;</span><span x-text="row.group._netTx"></span></span></div>
+                        <div><span class="io-rate"><span class="io-dir io-down">&#8595;</span><span x-text="row.group._netRx"></span></span></div>
                       </div>
                     </td></template>
-                    <td>
+                    <td :colspan="config && config.showStats === 'true' ? 2 : 1">
                       <template x-if="row.group.seqId">
                         <div style="font-size:11px;white-space:nowrap">
                           <template x-if="row.group._seq.lastRun">
@@ -1637,12 +1695,11 @@
                     <td style="padding-left:36px" :style="row.group.color ? 'border-left:3px solid ' + row.group.color : ''">
                       <div style="display:flex;align-items:center;gap:8px">
                         <img x-show="row.container.icon" :src="row.container.icon" style="width:18px;height:18px;border-radius:3px" loading="lazy">
-                        <div>
+                        <div style="min-width:0">
                           <div class="container-name"><span x-text="row.container.name"></span> <span x-show="row.container.netParentDown && row.container.state === 'running'" style="color:#f85149;cursor:help" :title="'Network parent ' + row.container.netParent + ' is down'">&#9888;</span></div>
-                          <div class="container-meta">
-                            <span x-show="row.container.state === 'running'" class="label-running">&#9654; running</span>
-                            <span x-show="row.container.state !== 'running'" class="label-stopped">&#9632; <span x-text="row.container.state"></span></span>
-                            <span x-text="row.container.image" style="color:#484f58"></span>
+                          <div class="container-sub">
+                            <span class="container-state-indicator" :class="'csi-' + row.container.state" x-text="(row.container.state === 'running' ? '\u25B6' : row.container.state === 'paused' ? '\u23F8' : '\u25A0') + ' ' + row.container.state"></span>
+                            <span class="container-image" x-text="row.container.image"></span>
                             <span x-show="row.group.seqId && seqLiveFor(row.group.seqId, row.container.name)" class="grp-live" x-text="seqLiveText(seqLiveFor(row.group.seqId, row.container.name))"></span>
                           </div>
                         </div>
@@ -1654,14 +1711,14 @@
                       <span x-show="row.container.state === 'running' && row.container.health === 'starting'" class="badge badge-starting">Checking</span>
                       <template x-if="row.container.state === 'running' && row.container.health === 'none'">
                         <span class="hc-tip-wrap">
-                          <span class="badge badge-nocheck" style="cursor:help">No HC</span>
+                          <span class="badge badge-none" style="cursor:help">No HC</span>
                           <span class="hc-tip" x-text="healthTooltip(row.container)"></span>
                         </span>
                       </template>
                       <span x-show="row.container.state !== 'running' && row.container.status === 'stopped-health'" class="badge badge-unhealthy" title="Stopped after max unhealthy restarts">Stopped: health</span>
                       <span x-show="row.container.state !== 'running' && row.container.status === 'stopped-mem'" class="badge badge-unhealthy" title="Stopped after max memory restarts">Stopped: mem</span>
                     </td>
-                    <template x-if="config && config.memoryWatch && config.memoryWatch.length > 0"><td><span style="font-size:11px;white-space:nowrap" :style="memColStyle(row.container)" x-text="memColText(row.container)"></span></td></template>
+                    <template x-if="config && config.memoryWatch && config.memoryWatch.length > 0"><td><span class="mem-watch-val" :style="memColStyle(row.container)" x-text="memColText(row.container)"></span></td></template>
                     <template x-if="config && config.updateCheckEnabled === 'true'"><td><span class="badge" :class="updateBadgeClass(row.container)" x-text="updateLabel(row.container)" :title="updateTooltip(row.container)"></span></td></template>
                     <td>
                       <span x-show="row.container.state === 'running' && row.container.hasRestartLabel" class="label-yes">Yes</span>
@@ -1672,8 +1729,8 @@
                       <template x-if="row.container.state === 'running'">
                         <div class="sparkline-wrap">
                           <div><div class="metric" x-text="row.container.cpu.toFixed(1) + '%'"></div><div class="metric-avg" x-show="row.container.avgCpu > 0" x-text="'avg ' + row.container.avgCpu.toFixed(1) + '%'"></div></div>
-                          <span x-show="row.container.recentStats && row.container.recentStats.length > 1">
-                            <svg width="60" height="16" viewBox="0 0 60 16" style="flex-shrink:0"><polyline :points="sparklinePoints(row.container.recentStats, 'c', 0, 100)" fill="none" stroke="#58a6ff" stroke-width="1.2"/></svg>
+                          <span class="sparkline" x-show="row.container.recentStats && row.container.recentStats.length > 1">
+                            <svg viewBox="0 0 60 16" preserveAspectRatio="none"><polyline :points="sparklinePoints(row.container.recentStats, 'c', 0, 100)" fill="none" stroke="#58a6ff" stroke-width="1.2"/></svg>
                           </span>
                         </div>
                       </template>
@@ -1683,8 +1740,8 @@
                       <template x-if="row.container.state === 'running'">
                         <div class="sparkline-wrap">
                           <div><div class="metric" :title="memTitle(row.container)" x-text="formatBytes(row.container.memory)"></div><div class="metric-avg" x-show="row.container.avgMemory > 0" x-text="'avg ' + formatBytes(row.container.avgMemory)"></div></div>
-                          <span x-show="row.container.recentStats && row.container.recentStats.length > 1">
-                            <svg width="60" height="16" viewBox="0 0 60 16" style="flex-shrink:0"><polyline :points="sparklinePoints(row.container.recentStats, 'm', 0, row.container.memoryLimit)" fill="none" stroke="#bc8cff" stroke-width="1.2"/></svg>
+                          <span class="sparkline" x-show="row.container.recentStats && row.container.recentStats.length > 1">
+                            <svg viewBox="0 0 60 16" preserveAspectRatio="none"><polyline :points="sparklinePoints(row.container.recentStats, 'm', 0, row.container.memoryLimit)" fill="none" stroke="#bc8cff" stroke-width="1.2"/></svg>
                           </span>
                         </div>
                       </template>
@@ -1698,19 +1755,18 @@
                     </td>
                     <template x-if="config && config.showStats === 'true'"><td>
                       <template x-if="row.container.state === 'running'">
-                        <div style="white-space:nowrap;font-size:12px;font-variant-numeric:tabular-nums">
-                          <span style="color:#3fb950">&#8593;</span> <span x-text="formatRate(row.container.netTxRate)"></span>
-                          <span style="color:#d29922;margin-left:4px">&#8595;</span> <span x-text="formatRate(row.container.netRxRate)"></span>
-                          <span x-show="row.container.netParent" style="font-size:9px;color:#484f58;margin-left:3px">(shared)</span>
+                        <div class="io-rates">
+                          <div><span class="io-rate"><span class="io-dir io-up">&#8593;</span><span x-text="formatRate(row.container.netTxRate)"></span></span></div>
+                          <div><span class="io-rate"><span class="io-dir io-down">&#8595;</span><span x-text="formatRate(row.container.netRxRate)"></span></span> <span x-show="row.container.netParent" class="io-shared">(shared)</span></div>
                         </div>
                       </template>
                       <template x-if="row.container.state !== 'running'"><div style="color:#484f58">&mdash;</div></template>
                     </td></template>
                     <template x-if="config && config.showStats === 'true'"><td>
                       <template x-if="row.container.state === 'running'">
-                        <div style="white-space:nowrap;font-size:12px;font-variant-numeric:tabular-nums">
-                          <span class="disk-io-lbl">R</span><span x-text="formatRate(row.container.diskReadRate)"></span>
-                          <span class="disk-io-lbl" style="margin-left:6px">W</span><span x-text="formatRate(row.container.diskWriteRate)"></span>
+                        <div class="io-rates">
+                          <div><span class="io-rate"><span class="io-dir disk-io-lbl">R</span><span x-text="formatRate(row.container.diskReadRate)"></span></span></div>
+                          <div><span class="io-rate"><span class="io-dir disk-io-lbl">W</span><span x-text="formatRate(row.container.diskWriteRate)"></span></span></div>
                         </div>
                       </template>
                       <template x-if="row.container.state !== 'running'"><div style="color:#484f58">&mdash;</div></template>
@@ -1786,7 +1842,7 @@
                     <span class="hc-tip" x-text="healthTooltip(c)"></span>
                   </span>
                 </td>
-                <template x-if="config && config.memoryWatch && config.memoryWatch.length > 0"><td><span style="font-size:11px;white-space:nowrap" :style="memColStyle(c)" x-text="memColText(c)"></span></td></template>
+                <template x-if="config && config.memoryWatch && config.memoryWatch.length > 0"><td><span class="mem-watch-val" :style="memColStyle(c)" x-text="memColText(c)"></span></td></template>
                 <template x-if="config && config.updateCheckEnabled === 'true'"><td><span class="badge" :class="updateBadgeClass(c)" x-text="updateLabel(c)" :title="updateTooltip(c)"></span></td></template>
                 <td>
                   <span x-show="c.state === 'running' && c.hasLabel" :class="c.hasRestartLabel ? 'label-yes label-clickable' : 'label-override label-clickable'" x-text="c.hasRestartLabel ? 'Yes' : 'No'" :title="c.hasRestartLabel ? 'Click to disable auto-restart' : 'Click to enable auto-restart'" @click.stop="toggleRestart(c)"></span>
@@ -1800,8 +1856,8 @@
                         <div class="metric" x-text="c.cpu.toFixed(1) + '%'"></div>
                         <div class="metric-avg" x-show="c.avgCpu > 0" x-text="'avg ' + c.avgCpu.toFixed(1) + '%'"></div>
                       </div>
-                      <span class="sparkline-clickable" x-show="c.recentStats && c.recentStats.length > 1" @click.stop="expandToChart(c.id, 'cpu')">
-                        <svg width="60" height="16" viewBox="0 0 60 16" style="flex-shrink:0">
+                      <span class="sparkline sparkline-clickable" x-show="c.recentStats && c.recentStats.length > 1" @click.stop="expandToChart(c.id, 'cpu')">
+                        <svg viewBox="0 0 60 16" preserveAspectRatio="none">
                           <polyline :points="sparklinePoints(c.recentStats, 'c', 0, 100)" fill="none" stroke="#58a6ff" stroke-width="1.2"/>
                         </svg>
                       </span>
@@ -1818,8 +1874,8 @@
                         <div class="metric" :title="memTitle(c)" x-text="formatBytes(c.memory)"></div>
                         <div class="metric-avg" x-show="c.avgMemory > 0" x-text="'avg ' + formatBytes(c.avgMemory)"></div>
                       </div>
-                      <span class="sparkline-clickable" x-show="c.recentStats && c.recentStats.length > 1" @click.stop="expandToChart(c.id, 'ram')">
-                        <svg width="60" height="16" viewBox="0 0 60 16" style="flex-shrink:0">
+                      <span class="sparkline sparkline-clickable" x-show="c.recentStats && c.recentStats.length > 1" @click.stop="expandToChart(c.id, 'ram')">
+                        <svg viewBox="0 0 60 16" preserveAspectRatio="none">
                           <polyline :points="sparklinePoints(c.recentStats, 'm', 0, c.memoryLimit)" fill="none" stroke="#bc8cff" stroke-width="1.2"/>
                         </svg>
                       </span>
@@ -1839,10 +1895,9 @@
                 </td>
                 <template x-if="config && config.showStats === 'true'"><td>
                   <template x-if="c.state === 'running'">
-                    <div style="white-space:nowrap;font-size:12px;font-variant-numeric:tabular-nums">
-                      <span style="color:#3fb950">&#8593;</span> <span x-text="formatRate(c.netTxRate)"></span>
-                      <span style="color:#d29922;margin-left:6px">&#8595;</span> <span x-text="formatRate(c.netRxRate)"></span>
-                      <span x-show="c.netParent" style="font-size:9px;color:#484f58;margin-left:3px">(shared)</span>
+                    <div class="io-rates">
+                      <div><span class="io-rate"><span class="io-dir io-up">&#8593;</span><span x-text="formatRate(c.netTxRate)"></span></span></div>
+                      <div><span class="io-rate"><span class="io-dir io-down">&#8595;</span><span x-text="formatRate(c.netRxRate)"></span></span> <span x-show="c.netParent" class="io-shared">(shared)</span></div>
                     </div>
                   </template>
                   <template x-if="c.state !== 'running'">
@@ -1851,9 +1906,9 @@
                 </td></template>
                 <template x-if="config && config.showStats === 'true'"><td>
                   <template x-if="c.state === 'running'">
-                    <div style="white-space:nowrap;font-size:12px;font-variant-numeric:tabular-nums">
-                      <span class="disk-io-lbl">R</span><span x-text="formatRate(c.diskReadRate)"></span>
-                      <span class="disk-io-lbl" style="margin-left:6px">W</span><span x-text="formatRate(c.diskWriteRate)"></span>
+                    <div class="io-rates">
+                      <div><span class="io-rate"><span class="io-dir disk-io-lbl">R</span><span x-text="formatRate(c.diskReadRate)"></span></span></div>
+                      <div><span class="io-rate"><span class="io-dir disk-io-lbl">W</span><span x-text="formatRate(c.diskWriteRate)"></span></span></div>
                     </div>
                   </template>
                   <template x-if="c.state !== 'running'">
@@ -2237,6 +2292,10 @@
                             <template x-if="!(actionPendingId === c.id && actionPendingType === 'pause')"><span class="icon-pause"><span></span><span></span></span></template>
                             <span x-text="actionPendingId === c.id && actionPendingType === 'pause' ? 'Pausing\u2026' : 'Pause'"></span>
                           </button>
+                          <button class="detail-btn btn-update" x-show="canUpdate(c)" @click.stop="openUpdate(c)">
+                            <span x-show="isUpdating(c)" class="btn-spinner"></span><span x-show="!isUpdating(c)">&#8593;</span>
+                            <span x-text="isUpdating(c) ? 'Updating\u2026' : 'Update'"></span>
+                          </button>
                           <button class="detail-btn btn-logs" @click.stop="switchToLogs(c)">&#128220; Logs</button>
                           <button class="detail-btn btn-config" :class="{ active: configOpenId === c.id }" @click.stop="toggleConfig(c.id)">&#9881; Config</button>
                         </div>
@@ -2253,6 +2312,10 @@
                             <template x-if="!(actionPendingId === c.id && actionPendingType === 'stop')"><span class="icon-stop"></span></template>
                             <span x-text="actionPendingId === c.id && actionPendingType === 'stop' ? 'Stopping\u2026' : 'Stop'"></span>
                           </button>
+                          <button class="detail-btn btn-update" x-show="canUpdate(c)" @click.stop="openUpdate(c)">
+                            <span x-show="isUpdating(c)" class="btn-spinner"></span><span x-show="!isUpdating(c)">&#8593;</span>
+                            <span x-text="isUpdating(c) ? 'Updating\u2026' : 'Update'"></span>
+                          </button>
                           <button class="detail-btn btn-logs" @click.stop="switchToLogs(c)">&#128220; Logs</button>
                           <button class="detail-btn btn-config" :class="{ active: configOpenId === c.id }" @click.stop="toggleConfig(c.id)">&#9881; Config</button>
                         </div>
@@ -2263,6 +2326,10 @@
                             <template x-if="actionPendingId === c.id && actionPendingType === 'start'"><span class="btn-spinner"></span></template>
                             <template x-if="!(actionPendingId === c.id && actionPendingType === 'start')"><span>&#9654;</span></template>
                             <span x-text="actionPendingId === c.id && actionPendingType === 'start' ? 'Starting\u2026' : 'Start'"></span>
+                          </button>
+                          <button class="detail-btn btn-update" x-show="canUpdate(c)" @click.stop="openUpdate(c)">
+                            <span x-show="isUpdating(c)" class="btn-spinner"></span><span x-show="!isUpdating(c)">&#8593;</span>
+                            <span x-text="isUpdating(c) ? 'Updating\u2026' : 'Update'"></span>
                           </button>
                           <button class="detail-btn btn-logs" @click.stop="switchToLogs(c)">&#128220; Logs</button>
                           <button class="detail-btn btn-config" :class="{ active: configOpenId === c.id }" @click.stop="toggleConfig(c.id)">&#9881; Config</button>
@@ -2802,7 +2869,7 @@
               </div>
               <div style="display:flex;align-items:center;gap:8px">
                 <div class="config-toggle" :class="{ on: config.cleanupVolumes === 'true' }" @click="config.cleanupVolumes = config.cleanupVolumes === 'true' ? 'false' : 'true'; configDirty = true"></div>
-                <span style="font-size:12px;color:#c9d1d9">Unused volumes</span>
+                <span style="font-size:12px;color:#c9d1d9">Unused volumes <span style="color:#8b949e">(only unnamed)</span></span>
               </div>
             </div>
             <div x-show="config.cleanupOrphanImages !== 'true' && config.cleanupUnusedImages !== 'true' && config.cleanupVolumes !== 'true'" style="font-size:12px;color:#8b949e;margin-top:4px">No cleanup types enabled — scheduled cleanup will not run.</div>
@@ -2871,12 +2938,12 @@
                 <div x-show="imageData.dangling === 0 && imageData.unused === 0" style="font-size:12px;color:#3fb950;margin-bottom:12px">No orphan or unused images — nothing to clean up.</div>
 
                 <!-- Delete all buttons -->
-                <div x-show="imageData.dangling > 0 || imageData.unused > 0" style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap">
-                  <button class="mwatch-btn" style="padding:4px 12px;font-size:12px;color:#f85149" x-show="imageData.dangling > 0" @click="pruneImages('dangling')" :disabled="imagePruning">
+                <div x-show="imageData.dangling > 0 || imageData.unused > imageData.kept" style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap">
+                  <button class="mwatch-btn" style="padding:4px 12px;font-size:12px;color:#f85149" x-show="imageData.dangling > 0" @click="askPruneImages('dangling')" :disabled="imagePruning">
                     <span x-show="!imagePruning">Delete orphans</span>
                     <span x-show="imagePruning">Deleting...</span>
                   </button>
-                  <button class="mwatch-btn" style="padding:4px 12px;font-size:12px;color:#d29922" @click="pruneImages('all')" :disabled="imagePruning">
+                  <button class="mwatch-btn" style="padding:4px 12px;font-size:12px;color:#d29922" @click="askPruneImages('all')" :disabled="imagePruning">
                     <span x-show="!imagePruning">Delete all unused <span style="color:#8b949e" x-text="imageData.kept > 0 ? '(includes orphans, keeps ' + imageData.kept + ')' : '(includes orphans)'"></span></span>
                     <span x-show="imagePruning">Deleting...</span>
                   </button>
@@ -2954,6 +3021,7 @@
                   <span><span style="color:#8b949e">Total:</span> <span x-text="volumeData.volumes.length + ' volumes'"></span></span>
                   <span><span style="color:#d29922">Unused:</span> <span x-text="volumeData.unused"></span></span>
                   <span><span style="color:#3fb950">In use:</span> <span x-text="volumeData.inUse"></span></span>
+                  <span x-show="volumeData.kept > 0"><span style="color:#58a6ff">Kept:</span> <span x-text="volumeData.kept"></span></span>
                   <button class="mwatch-btn" @click="fetchVolumes()" :disabled="volumeLoading" style="color:#8b949e;padding:2px 8px;font-size:12px">Refresh</button>
                 </div>
 
@@ -2968,22 +3036,24 @@
                         Unused Volumes
                         <span style="font-weight:400;color:#8b949e" x-text="'(' + volumeData.unused + ')'"></span>
                       </span>
-                      <button class="mwatch-btn" style="padding:2px 8px;font-size:12px;color:#d29922" @click="pruneVolumes()" :disabled="volumePruning">
-                        <span x-show="!volumePruning">Delete all unused</span>
+                      <button class="mwatch-btn" style="padding:2px 8px;font-size:12px;color:#d29922" x-show="volumeData.unused > volumeData.kept" @click="askPruneVolumes()" :disabled="volumePruning">
+                        <span x-show="!volumePruning">Delete all unnamed</span>
                         <span x-show="volumePruning">Deleting...</span>
                       </button>
                     </div>
-                    <div style="font-size:12px;color:#8b949e;margin-bottom:8px">Named volumes not referenced by any container (running or stopped).</div>
+                    <div style="font-size:12px;color:#8b949e;margin-bottom:8px">Volumes no container uses (running or stopped). Docker makes the unnamed ones when an image asks for storage that was not mapped. Cleanup removes only those. Named volumes are kept, and can be deleted one by one.</div>
                     <div x-show="volumeListExpanded" x-transition>
                       <template x-for="vol in volumeData.volumes.filter(v => v.status === 'unused')" :key="vol.name">
                         <div style="display:flex;align-items:center;gap:8px;padding:5px 10px;background:#0d1117;border:1px solid #21262d;border-radius:6px;margin-bottom:3px">
-                          <button class="mwatch-btn" style="padding:2px 8px;font-size:12px;flex-shrink:0;color:#f85149;border-color:#f8514933" @click.stop="removeVolume(vol.name)" :disabled="!!volumeRemoving[vol.name]">
+                          <button class="mwatch-btn" style="padding:2px 8px;font-size:12px;flex-shrink:0;color:#f85149;border-color:#f8514933" @click.stop="askRemoveVolume(vol)" :disabled="!!volumeRemoving[vol.name]">
                             <span x-show="!volumeRemoving[vol.name]">Delete</span>
                             <span x-show="volumeRemoving[vol.name]">...</span>
                           </button>
                           <span style="width:180px;flex-shrink:0;font-size:12px;color:#c9d1d9;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" x-text="vol.name" :title="vol.name"></span>
                           <span style="width:60px;flex-shrink:0;font-size:12px;color:#8b949e" x-text="vol.driver"></span>
-                          <span style="min-width:0;font-size:12px;color:#8b949e;font-family:monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" x-text="vol.mountpoint" :title="vol.mountpoint"></span>
+                          <span style="width:130px;flex-shrink:0;font-size:12px;color:#8b949e" x-text="volumeDate(vol)"></span>
+                          <span style="min-width:0;flex:1;font-size:12px;color:#8b949e;font-family:monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" x-text="vol.mountpoint" :title="vol.mountpoint"></span>
+                          <span x-show="!vol.anonymous" class="cl-kept" title="Cleanup keeps volumes that have a name">kept: has a name</span>
                         </div>
                       </template>
                     </div>
@@ -3020,12 +3090,12 @@
 
       <!-- Image Updates Section -->
       <div class="config-section">
-      <div class="config-section-header" @click="toolsSections.updates = !toolsSections.updates; if(toolsSections.updates) { fetchUpdates(); fetchRegistryAuths(); }">
+      <div class="config-section-header" @click="toolsSections.updates = !toolsSections.updates; if(toolsSections.updates) { fetchUpdates(); fetchRegistryAuths(); fetchAutoInfo(); }">
         Image Updates
         <span class="arrow" x-text="toolsSections.updates ? '&#9660;' : '&#9654;'"></span>
       </div>
       <div class="config-section-body" x-show="toolsSections.updates" x-transition>
-        <div style="font-size:13px;color:#c9d1d9;margin-bottom:10px">Check for available image updates on container registries using digest comparison. No images are pulled — only manifests are checked.</div>
+        <div style="font-size:13px;color:#c9d1d9;margin-bottom:10px">Checks the registries for newer images. Nothing is downloaded until you update a container or turn on automatic updates.</div>
 
         <!-- Private registry login (collapsed by default — most users don't need it) -->
         <div style="background:#161b22;border:1px solid #21262d;border-radius:8px;margin-bottom:16px;overflow:hidden">
@@ -3174,13 +3244,17 @@
             <!-- Outdated list -->
             <template x-if="updateCheckSummary.updates > 0">
               <div style="margin-bottom:12px">
-                <div style="font-size:12px;font-weight:600;color:#d29922;margin-bottom:6px">Updates Available</div>
+                <div style="display:flex;align-items:center;gap:12px;margin-bottom:6px">
+                  <span style="font-size:12px;font-weight:600;color:#d29922">Updates Available</span>
+                  <button class="detail-btn btn-update" style="padding:3px 10px;font-size:11px" x-show="canUpdateAll()" @click="openUpdateAll()" x-text="updateAllLabel()"></button>
+                </div>
                 <div style="border:1px solid #21262d;border-radius:6px;background:#0d1117;overflow:hidden">
                   <template x-for="u in Object.values(updateResults).filter(u => u.hasUpdate)" :key="u.containerName">
                     <div style="padding:6px 12px;border-bottom:1px solid #21262d;display:flex;align-items:center;gap:8px;font-size:12px">
                       <span style="color:#d29922;font-size:10px">&#9679;</span>
                       <span style="color:#e1e4e8;font-weight:500" x-text="u.containerName"></span>
-                      <span style="color:#484f58;font-size:11px" x-text="u.image"></span>
+                      <span style="color:#8b949e;font-size:11px;flex:1;min-width:0;overflow-wrap:anywhere" x-text="u.image"></span>
+                      <button class="detail-btn btn-update" style="padding:3px 10px;font-size:11px" x-show="containerByName(u.containerName)" @click="openUpdate(containerByName(u.containerName))" x-text="isUpdating({ name: u.containerName }) ? 'Updating\u2026' : 'Update'"></button>
                     </div>
                   </template>
                 </div>
@@ -3201,6 +3275,49 @@
                     </div>
                   </template>
                 </div>
+              </div>
+            </template>
+
+            <!-- Automatic updates -->
+            <div class="config-field" style="margin-top:8px">
+              <span class="config-label">Automatic updates</span>
+              <div class="config-toggle" :class="{ on: config.autoUpdateEnabled === 'true' }" @click="config.autoUpdateEnabled = config.autoUpdateEnabled === 'true' ? 'false' : 'true'; configDirty = true"></div>
+            </div>
+            <template x-if="config.autoUpdateEnabled === 'true'">
+              <div class="au-box">
+                <div>Checks for newer images at this time and updates the containers one by one. If a new version does not work, the previous one is put back, and that version is not tried again. Stopped containers are left alone. If Unraid or another tool also updates these containers, turn that off.</div>
+                <div class="au-line">
+                  <input type="text" class="config-input" style="width:110px;flex:none" aria-label="Time" x-model="config.autoUpdateTime" @input="configDirty = true" :placeholder="config.timeFormat === '12h' ? '04:00 AM' : '04:00'" maxlength="8">
+                  <div class="sq-seg" role="group" aria-label="Days">
+                    <template x-for="d in ['mon','tue','wed','thu','fri','sat','sun']" :key="d">
+                      <button type="button" :class="{ on: autoDay(d) }" :aria-pressed="autoDay(d)" @click="toggleAutoDay(d)" x-text="d.charAt(0).toUpperCase() + d.slice(1)"></button>
+                    </template>
+                  </div>
+                </div>
+                <div class="au-line">
+                  <div class="sq-seg">
+                    <button type="button" :class="{ on: config.autoUpdateMode !== 'except' }" @click="config.autoUpdateMode = 'only'; configDirty = true">Only these</button>
+                    <button type="button" :class="{ on: config.autoUpdateMode === 'except' }" @click="config.autoUpdateMode = 'except'; configDirty = true">All except these</button>
+                  </div>
+                  <span x-text="autoUpdateCount()"></span>
+                </div>
+                <div class="au-list">
+                  <template x-for="n in autoUpdateNames()" :key="n">
+                    <label :title="n"><input type="checkbox" :checked="autoPicked(n)" @change="toggleAutoPick(n)"><span x-text="n"></span><span x-show="containerByName(n)?.state !== 'running'" style="color:#8b949e;flex-shrink:0">stopped</span></label>
+                  </template>
+                </div>
+                <div style="margin-top:8px" x-show="autoInfo.self" x-text="autoInfo.self + ' is not in the list, because Constat cannot replace its own container. Containers with a local image are left out too.'"></div>
+                <div style="margin-top:8px" x-show="autoInfo.failed.length > 0" x-text="'Waiting for a newer version, because the last one did not work: ' + autoInfo.failed.join(', ')"></div>
+                <div style="margin-top:8px" x-show="autoInfo.last" x-text="autoLastText()"></div>
+              </div>
+            </template>
+            <template x-if="autoInfo.unraid">
+              <div>
+                <div class="config-field">
+                  <span class="config-label">Update Unraid's status</span>
+                  <div class="config-toggle" :class="{ on: config.unraidStatus === 'true' }" @click="config.unraidStatus = config.unraidStatus === 'true' ? 'false' : 'true'; configDirty = true"></div>
+                </div>
+                <div class="config-hint">Unraid's Docker page then shows a container as up to date after Constat has updated it. Without this, the page can keep saying that an update is ready. A small helper container makes the change and is removed right away.</div>
               </div>
             </template>
           </div>
@@ -4261,6 +4378,134 @@
       </div>
     </div>
   </div>
+
+  <!-- Container update: confirm, progress, result -->
+  <template x-if="updateDlg">
+    <div class="category-modal-overlay" @keydown.escape.window="updateDlg = null">
+      <div class="seq-editor upd-modal" role="dialog" aria-modal="true">
+        <h2 x-text="updateDlg.title"></h2>
+        <div class="upd-image" x-show="updateDlg.plan" x-text="updateDlg.plan && updateDlg.plan.image"></div>
+
+        <div x-show="updateDlg.view === 'loading'" class="upd-step"><span class="btn-spinner"></span> Reading the container&hellip;</div>
+
+        <template x-if="updateDlg.view === 'confirm'">
+          <div>
+            <template x-if="updateDlg.plan.problem">
+              <div class="upd-box bad" x-text="'This container cannot be updated here: ' + updateDlg.plan.problem + '.'"></div>
+            </template>
+            <template x-if="!updateDlg.plan.problem">
+              <div>
+                <p>Constat downloads the newest image and replaces the container. Settings and volumes are kept.</p>
+                <p x-show="updateDlg.plan.running">If the new version does not work, the previous one is put back. That cannot undo changes the new version already made to its own data, such as a database upgrade.</p>
+                <p x-show="!updateDlg.plan.running">The container is stopped, and stays stopped. That means Constat cannot check that the new version works.</p>
+                <template x-if="updateDlg.plan.dependents.length > 0">
+                  <div class="upd-box">
+                    <div x-text="(updateDlg.plan.dependents.length === 1 ? 'This container uses' : 'These containers use') + ' its network and will be offline for a moment:'"></div>
+                    <div style="font-weight:600;margin:4px 0" x-text="updateDlg.plan.dependents.join(', ')"></div>
+                    <div style="color:#8b949e" x-text="updateDlg.plan.cnaf ? 'CNAF is running and reconnects them.' : 'Constat reconnects them afterwards.'"></div>
+                  </div>
+                </template>
+              </div>
+            </template>
+          </div>
+        </template>
+
+        <template x-if="updateDlg.view === 'running'">
+          <div>
+            <div class="upd-step"><span class="btn-spinner"></span> <span x-text="updateStepText()"></span></div>
+            <p style="color:#8b949e">You can close this. The update continues.</p>
+          </div>
+        </template>
+
+        <template x-if="updateDlg.view === 'done'">
+          <div>
+            <p x-text="updateDlg.text"></p>
+            <template x-for="line in updateDlg.problems" :key="line"><div class="upd-box bad" x-text="line"></div></template>
+            <p x-show="updateDlg.moved" x-text="'Reconnected to its network: ' + updateDlg.moved"></p>
+            <template x-if="updateDlg.log">
+              <div><div style="color:#8b949e;font-size:12px">Last log lines from the new container</div><div class="upd-box upd-log" x-text="updateDlg.log"></div></div>
+            </template>
+          </div>
+        </template>
+
+        <div x-show="updateDlg.error" class="upd-box bad" x-text="updateDlg.error"></div>
+        <div class="upd-foot">
+          <button class="detail-btn" @click="updateDlg = null" x-text="updateDlg.view === 'confirm' && !updateDlg.plan.problem ? 'Cancel' : 'Close'"></button>
+          <button class="save-btn" x-show="updateDlg.view === 'confirm' && !updateDlg.plan?.problem" :disabled="!!updateDlg?.busy" @click="startUpdate()">Update</button>
+        </div>
+      </div>
+    </div>
+  </template>
+  <!-- Update all -->
+  <template x-if="allDlg">
+    <div class="category-modal-overlay" @keydown.escape.window="allDlg = null">
+      <div class="seq-editor upd-modal" role="dialog" aria-modal="true">
+        <h2 x-text="allDlgTitle()"></h2>
+        <div x-show="allDlg.view === 'loading'" class="upd-step"><span class="btn-spinner"></span> Reading the containers&hellip;</div>
+        <template x-if="allDlg.view === 'choose'">
+          <div>
+            <p>The containers are updated one at a time. Settings and volumes are kept. If a new version does not work, the previous one is put back and the rest continue. That cannot undo changes the new version already made to its own data, such as a database upgrade.</p>
+            <div class="upd-box upd-list">
+              <template x-for="it in allDlg.items" :key="it.name">
+                <label class="upd-row" :style="{ opacity: it.problem ? 0.6 : 1 }">
+                  <input type="checkbox" x-model="it.pick" :disabled="!!it.problem">
+                  <span class="upd-row-main">
+                    <span class="upd-row-name" x-text="it.name"></span>
+                    <span class="upd-row-note" x-text="it.image"></span>
+                    <template x-for="line in allDlgNotes(it)" :key="line"><div class="upd-row-note" x-text="line"></div></template>
+                  </span>
+                </label>
+              </template>
+              <div x-show="allDlg.items.length === 0" class="upd-row-note">Everything is up to date.</div>
+            </div>
+          </div>
+        </template>
+        <template x-if="allDlg.view === 'progress' && updateBatch">
+          <div>
+            <div class="upd-step" x-show="batchRunning()"><span class="btn-spinner"></span> <span x-text="batchStepText()"></span></div>
+            <div class="upd-box upd-list">
+              <template x-for="it in updateBatch.items" :key="it.name">
+                <div class="upd-row">
+                  <span class="upd-row-main">
+                    <span class="upd-row-name" x-text="it.name"></span>
+                    <div class="upd-row-note" style="white-space:pre-line" x-show="it.note" x-text="it.note"></div>
+                  </span>
+                  <span class="upd-row-state" :class="batchState(it).cls" x-text="batchState(it).text"></span>
+                </div>
+              </template>
+            </div>
+            <p style="color:#8b949e" x-show="batchRunning()">You can close this. The updates continue.</p>
+          </div>
+        </template>
+        <p x-show="allDlg.view === 'lost'">Constat was restarted while it updated containers. The one it was working on is finished or undone when Constat starts, and the rest were not updated. The result is under Events.</p>
+        <div x-show="allDlg.error" class="upd-box bad" x-text="allDlg.error"></div>
+        <div class="upd-foot">
+          <button class="detail-btn" x-show="allDlg.view === 'progress' && batchRunning()" :disabled="!!updateBatch?.stopping" @click="stopUpdateAll()" x-text="updateBatch?.stopping ? 'Stopping after this one\u2026' : 'Stop after this one'"></button>
+          <button class="detail-btn" @click="allDlg = null" x-text="allDlg.view === 'choose' ? 'Cancel' : 'Close'"></button>
+          <button class="save-btn" x-show="allDlg.view === 'choose'" :disabled="allDlg.busy || allPicked().length === 0" @click="startUpdateAll()" x-text="'Update ' + _plural(allPicked().length, 'container')"></button>
+        </div>
+      </div>
+    </div>
+  </template>
+  <!-- Cleanup: what will be deleted, before it is -->
+  <template x-if="cleanupDlg">
+    <div class="category-modal-overlay" @keydown.escape.window="cleanupDlg = null">
+      <div class="seq-editor upd-modal" role="dialog" aria-modal="true">
+        <h2 x-text="cleanupDlg.title"></h2>
+        <p x-text="cleanupDlg.text"></p>
+        <div class="upd-box cl-list">
+          <template x-for="(it, i) in cleanupDlg.items" :key="i">
+            <div class="cl-list-row"><span class="cl-list-name" x-text="it.name" :title="it.name"></span><span class="cl-list-note" x-text="it.note"></span></div>
+          </template>
+        </div>
+        <div class="confirm-actions" style="margin-top:16px">
+          <button class="btn-cancel" @click="cleanupDlg = null">Cancel</button>
+          <button class="btn-confirm" @click="const run = cleanupDlg.run; cleanupDlg = null; run()" x-text="cleanupDlg.button"></button>
+        </div>
+      </div>
+    </div>
+  </template>
+  <div class="sq-toast" x-show="updateToast" x-cloak x-text="updateToast"></div>
 
   <!-- Disable-auth confirmation modal — requires current password -->
   <div x-show="disableAuthModalOpen" x-cloak class="disable-auth-modal-overlay"
@@ -6371,7 +6616,7 @@ function app() {
         }
       }
       // Sort events within each group by timestamp (oldest first), with logical tiebreaker
-      const actionOrder = { 'restart': 0, 'warn': 1, 'notify': 1, 'blocked': 2, 'restarted': 3, 'started': 4, 'stopped': 5, 'died': 6, 'paused': 7, 'unpaused': 8, 'unhealthy': 9, 'healthy': 10, 'recovered': 11 };
+      const actionOrder = { 'restart': 0, 'warn': 1, 'notify': 1, 'blocked': 2, 'restarted': 3, 'started': 4, 'stopped': 5, 'died': 6, 'paused': 7, 'unpaused': 8, 'unhealthy': 9, 'healthy': 10, 'recovered': 11, 'updated': 12, 'update-failed': 12 };
       for (const g of groups) {
         g.events.sort((a, b) => {
           const ta = Math.floor(new Date(a.timestamp).getTime() / 1000);
@@ -7427,6 +7672,48 @@ function app() {
       }
     },
 
+    // ---- Cleanup: list first, delete after a yes ----
+    cleanupDlg: null, // { title, text, items: [{ name, note }], button, run }
+    _plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); },
+    volumeDate(v) { const d = new Date(v.created); return isNaN(d) ? '' : this._formatDatePart(d); },
+    async askPruneImages(mode) {
+      await this.fetchImages(); // the list shown is the list as it is now
+      if (!this.imageData || this.imageError) return;
+      const list = this.imageData.images.filter(i => i.status === 'dangling' || (mode === 'all' && i.status === 'unused' && !i.keep));
+      if (!list.length) return;
+      list.sort((a, b) => (a.status === 'dangling') - (b.status === 'dangling')); // names first
+      const what = this._plural(list.length, mode === 'all' ? 'unused image' : 'orphan image');
+      this.cleanupDlg = {
+        title: 'Delete ' + what + '?',
+        text: 'No container uses them. An image that came from a registry can be downloaded again. One that was built on this server and has no name cannot.',
+        items: list.map(i => ({ name: i.status === 'dangling' ? 'no name (' + i.id + ')' : i.repoTags.join(', '), note: this._formatDatePart(new Date(i.created * 1000)) + ' \u00b7 ' + this.formatBytes(i.size) })),
+        button: 'Delete ' + this._plural(list.length, 'image'),
+        run: () => this.pruneImages(mode),
+      };
+    },
+    async askPruneVolumes() {
+      await this.fetchVolumes();
+      if (!this.volumeData || this.volumeError) return;
+      const list = this.volumeData.volumes.filter(v => v.status === 'unused' && v.anonymous);
+      if (!list.length) return;
+      this.cleanupDlg = {
+        title: 'Delete ' + this._plural(list.length, 'unnamed volume') + '?',
+        text: 'No container uses them. The data in them is deleted and cannot be brought back.',
+        items: list.map(v => ({ name: v.name, note: this.volumeDate(v) })),
+        button: 'Delete ' + this._plural(list.length, 'volume'),
+        run: () => this.pruneVolumes(),
+      };
+    },
+    askRemoveVolume(v) {
+      this.cleanupDlg = {
+        title: 'Delete this volume?',
+        text: 'No container uses it. The data in it is deleted and cannot be brought back.',
+        items: [{ name: v.name, note: this.volumeDate(v) }],
+        button: 'Delete volume',
+        run: () => this.removeVolume(v.name),
+      };
+    },
+
     async pruneImages(mode) {
       this.imagePruning = true;
       this.imageError = '';
@@ -7441,8 +7728,291 @@ function app() {
       }
     },
 
+    // ---- Container update ----
+    updateJob: null,    // the running or last update, as the server sees it
+    updateDlg: null,    // { view: loading | confirm | running | done, ... }
+    updateToast: '',
+    _updateTimer: null,
+    _updateId: null,    // row that was open when the update started
+    containerByName(name) { return this.containers.find(c => c.name === name); },
+    isUpdating(c) { return !!this.updateJob && !this.updateJob.finishedAt && this.updateJob.name === c.name; },
+    canUpdate(c) {
+      return this.isUpdating(c) || (!!this.config && this.config.updateCheckEnabled === 'true' && this._updateState(c) === 'outdated');
+    },
+    async openUpdate(c) {
+      if (this.isUpdating(c) && this.batchRunning()) { this.openUpdateAll(); return; }
+      if (this.isUpdating(c)) {
+        this.updateDlg = { view: 'running', name: c.name, title: 'Updating ' + c.name, plan: null, error: '' };
+        return;
+      }
+      const dlg = { view: 'loading', id: c.id, name: c.name, title: 'Update ' + c.name + '?', plan: null, error: '', busy: false };
+      this.updateDlg = dlg;
+      let plan = null, error = '';
+      try {
+        const resp = await fetch(`/api/containers/${c.id}/update`);
+        const data = await resp.json();
+        if (resp.ok) plan = data; else error = data.error || 'Unknown error';
+      } catch (e) { error = e.message; }
+      if (!this.updateDlg || this.updateDlg.id !== c.id || this.updateDlg.view !== 'loading') return;
+      this.updateDlg = { ...dlg, plan, error, view: plan ? 'confirm' : 'error' };
+    },
+    async startUpdate() {
+      const dlg = this.updateDlg;
+      dlg.busy = true;
+      dlg.error = '';
+      try {
+        const resp = await fetch(`/api/containers/${dlg.id}/update`, { method: 'POST' });
+        if (!resp.ok) {
+          const err = await resp.json();
+          dlg.error = err.error || 'Unknown error';
+          return;
+        }
+        this._updateId = dlg.id;
+        dlg.view = 'running';
+        dlg.title = 'Updating ' + dlg.name;
+        await this.fetchUpdateJob();
+      } catch (e) {
+        dlg.error = e.message;
+      } finally {
+        dlg.busy = false;
+      }
+    },
+    async fetchUpdateJob() {
+      let job, batch;
+      try {
+        const resp = await fetch('/api/container-update');
+        if (!resp.ok) return;
+        ({ job, batch } = await resp.json());
+      } catch (e) { return; }
+      const was = this.updateJob, wasBatch = this.updateBatch;
+      this.updateJob = job;
+      this.updateBatch = batch;
+      const active = !!job && !job.finishedAt;
+      const poll = active || this.batchRunning();
+      if (poll && !this._updateTimer) this._updateTimer = setInterval(() => this.fetchUpdateJob(), 1500);
+      if (!poll && this._updateTimer) { clearInterval(this._updateTimer); this._updateTimer = null; }
+      if (await this._followBatch(wasBatch, batch) || job?.batch) return;
+      const dlgName = this.updateDlg?.view === 'running' ? this.updateDlg.name : '';
+      const watched = was && !was.finishedAt ? was.name : dlgName;
+      if (dlgName && (!job || job.name !== dlgName || (!active && !job.result))) {
+        // Constat was restarted in the meantime and no longer has the details.
+        if (active && job.step === 'recovering') return;
+        this.updateDlg = { view: 'done', name: dlgName, title: 'Constat was restarted', problems: [], moved: '', log: '', plan: null, error: '',
+          text: 'It was interrupted while it updated ' + dlgName + ', and finishes or undoes such an update when it starts. The result is under Events.' };
+        await this.fetchContainers();
+        return;
+      }
+      if (active || !job || !watched || watched !== job.name) return;
+      // It has just finished. The container has a new ID now.
+      await this.fetchContainers();
+      await this.fetchUpdates(true);
+      const c = this.containerByName(job.name);
+      if (c && this._updateId && this.expandedId === this._updateId && c.id !== this._updateId) this.toggleExpand(c.id);
+      this._updateId = null;
+      if (!job.result) return; // recovered after a restart
+      const done = this.updateOutcome(job);
+      if (this.updateDlg && this.updateDlg.name === job.name) {
+        this.updateDlg = done;
+      } else {
+        this.updateToast = done.title + (done.problems.length ? ': ' + done.problems[0] : '');
+        setTimeout(() => { this.updateToast = ''; }, 10000);
+      }
+    },
+    // ---- Update all ----
+    updateBatch: null,  // the running or last batch, as the server sees it
+    allDlg: null,       // { view: loading | choose | progress | lost | error, items, error, busy }
+    batchRunning() { return !!this.updateBatch && !this.updateBatch.finishedAt; },
+    canUpdateAll() {
+      return this.batchRunning() || (!!this.config && this.config.updateCheckEnabled === 'true' && this.updateCheckSummary.updates > 1);
+    },
+    _batchDone() { return this.updateBatch.items.filter(i => i.state !== 'waiting' && i.state !== 'updating').length; },
+    updateAllLabel() {
+      if (!this.batchRunning()) return '\u2191 Update all (' + this.updateCheckSummary.updates + ')';
+      const n = this.updateBatch.items.length;
+      return 'Updating ' + Math.min(this._batchDone() + 1, n) + ' of ' + n + '\u2026';
+    },
+    async openUpdateAll() {
+      if (this.batchRunning()) { this.allDlg = { view: 'progress', items: [], error: '', busy: false }; return; }
+      const dlg = { view: 'loading', items: [], error: '', busy: false };
+      this.allDlg = dlg;
+      let items = null, error = '';
+      try {
+        const resp = await fetch('/api/container-updates');
+        const data = await resp.json();
+        if (resp.ok) items = data.containers.map(p => ({ ...p, pick: !p.problem })); else error = data.error || 'Unknown error';
+      } catch (e) { error = e.message; }
+      if (this.allDlg?.view !== 'loading') return;
+      this.allDlg = { ...dlg, items: items || [], error, view: items ? 'choose' : 'error' };
+    },
+    allPicked() { return this.allDlg ? this.allDlg.items.filter(i => i.pick).map(i => i.name) : []; },
+    allDlgNotes(it) {
+      if (it.problem) return ['Cannot be updated here: ' + it.problem + '.'];
+      const notes = [];
+      if (!it.running) notes.push('It is stopped and stays stopped, so the new version is not checked.');
+      if (it.dependents.length) notes.push('Uses its network and goes offline for a moment: ' + it.dependents.join(', ') + (it.cnaf ? '. CNAF reconnects them.' : ''));
+      return notes;
+    },
+    allDlgTitle() {
+      const v = this.allDlg.view;
+      if (v === 'lost') return 'Constat was restarted';
+      if (v !== 'progress' || !this.updateBatch) return 'Update containers';
+      if (this.batchRunning()) return this.updateAllLabel();
+      return this._batchSummary();
+    },
+    _batchSummary() {
+      const items = this.updateBatch.items, count = s => items.filter(i => s.includes(i.state)).length;
+      const done = count(['recreated']), bad = count(['rolled-back', 'failed', 'refused']);
+      return this._plural(done, 'container') + ' updated' + (bad ? ', ' + bad + ' not updated' : '');
+    },
+    batchState(it) {
+      return {
+        'waiting': { text: 'Waiting', cls: '' },
+        'updating': { text: 'Updating\u2026', cls: 'now' },
+        'skipped': { text: 'Not started', cls: '' },
+        'recreated': { text: 'Updated', cls: 'ok' },
+        'unchanged': { text: 'Already up to date', cls: '' },
+        'refused': { text: 'Not updated', cls: 'bad' },
+        'rolled-back': { text: 'Previous version is back', cls: 'bad' },
+      }[it.state] || { text: 'Needs a look', cls: 'bad' };
+    },
+    batchStepText() {
+      const j = this.updateJob;
+      if (!j || j.finishedAt || !j.batch) return 'Starting\u2026';
+      return j.name + ': ' + this.updateStepText();
+    },
+    async startUpdateAll() {
+      const dlg = this.allDlg;
+      dlg.busy = true;
+      dlg.error = '';
+      try {
+        const resp = await fetch('/api/container-updates', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ names: this.allPicked() }) });
+        if (!resp.ok) {
+          const err = await resp.json();
+          dlg.error = err.error || 'Unknown error';
+          return;
+        }
+        await this.fetchUpdateJob();
+        dlg.view = 'progress';
+      } catch (e) {
+        dlg.error = e.message;
+      } finally {
+        dlg.busy = false;
+      }
+    },
+    async stopUpdateAll() {
+      await fetch('/api/container-updates/stop', { method: 'POST' });
+      await this.fetchUpdateJob();
+    },
+    // Keeps the page in step with a batch. Returns true when it ended just now.
+    async _followBatch(was, now) {
+      const wasOn = !!was && !was.finishedAt;
+      if (wasOn && (!now || now.startedAt !== was.startedAt)) { // Constat was restarted
+        if (this.allDlg?.view === 'progress') this.allDlg = { view: 'lost', items: [], error: '', busy: false };
+        await this.fetchContainers();
+        return false;
+      }
+      if (!now || (!wasOn && now.finishedAt)) return false;
+      const states = b => (b ? b.items.map(i => i.state).join() : '');
+      if (states(was) === states(now) && !now.finishedAt) return false;
+      // Containers that were replaced have a new ID now.
+      const open = this.containers.find(c => c.id === this.expandedId)?.name;
+      await this.fetchContainers();
+      await this.fetchUpdates(true);
+      const c = open && this.containerByName(open);
+      if (c && this.expandedId && c.id !== this.expandedId) this.toggleExpand(c.id);
+      if (!now.finishedAt) return false;
+      this.fetchAutoInfo();
+      if (!this.allDlg && now.items.length) {
+        this.updateToast = this._batchSummary();
+        setTimeout(() => { this.updateToast = ''; }, 10000);
+      }
+      return true;
+    },
+
+    // ---- Automatic updates ----
+    autoInfo: { unraid: false, self: '', last: null, failed: [] },
+    async fetchAutoInfo() {
+      try {
+        const resp = await fetch('/api/auto-update');
+        if (resp.ok) this.autoInfo = await resp.json();
+      } catch (e) { console.error('Failed to fetch automatic update info:', e); }
+    },
+    _csv(s) { return (s || '').split(',').map(x => x.trim()).filter(Boolean); },
+    autoDay(d) { const days = this._csv(this.config.autoUpdateDays); return days.length === 0 || days.includes(d); },
+    toggleAutoDay(d) {
+      const all = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+      const on = all.filter(x => (x === d) !== this.autoDay(x));
+      if (on.length === 0) return; // at least one day
+      this.config.autoUpdateDays = on.length === 7 ? '' : on.join(',');
+      this.configDirty = true;
+    },
+    _autoField() { return this.config.autoUpdateMode === 'except' ? 'autoUpdateExcept' : 'autoUpdateOnly'; },
+    autoPicked(n) { return this._csv(this.config[this._autoField()]).includes(n); },
+    toggleAutoPick(n) {
+      const f = this._autoField(), picked = this._csv(this.config[f]);
+      this.config[f] = (picked.includes(n) ? picked.filter(x => x !== n) : [...picked, n]).sort().join(',');
+      this.configDirty = true;
+    },
+    // The containers that can be updated, plus any that were chosen earlier.
+    autoUpdateNames() {
+      const names = Object.values(this.updateResults).filter(u => u.remoteDigest).map(u => u.containerName);
+      return [...new Set([...names, ...this._csv(this.config[this._autoField()])])].filter(n => n !== this.autoInfo.self)
+        .sort((a, b) => a.localeCompare(b));
+    },
+    autoUpdateCount() {
+      const all = this.autoUpdateNames().length, n = this._csv(this.config[this._autoField()]).length;
+      if (this.config.autoUpdateMode === 'except') return Math.max(all - n, 0) + ' of ' + this._plural(all, 'container') + ' will be updated, and new ones you add later';
+      return n === 0 ? 'Choose the containers to update' : n + ' of ' + this._plural(all, 'container') + ' will be updated';
+    },
+    autoLastText() {
+      const b = this.autoInfo.last;
+      if (!b) return '';
+      const names = s => (b.items || []).filter(i => s.includes(i.state)).map(i => i.name);
+      const done = names(['recreated']), bad = names(['rolled-back', 'failed', 'refused']);
+      const parts = [];
+      if (done.length) parts.push('updated ' + done.join(', '));
+      if (bad.length) parts.push('not updated: ' + bad.join(', '));
+      (b.skipped || []).forEach(i => parts.push('skipped ' + i.name + ' (' + i.note + ')'));
+      return 'Last run ' + this.formatEventTime(b.startedAt) + ': ' + (parts.join(', ') || 'nothing to update');
+    },
+    updateStepText() {
+      const j = this.updateJob;
+      if (!j) return 'Starting\u2026';
+      if (j.container !== j.name) return 'Reconnecting ' + j.container + '\u2026';
+      return {
+        'downloading': 'Downloading the newest image\u2026',
+        'waiting': 'Waiting for a running sequence to finish\u2026',
+        'replacing': 'Replacing the container\u2026',
+        'checking': 'Checking that the new version works\u2026',
+        'rolling-back': 'It did not work. Putting the previous version back\u2026',
+        'recovering': 'Finishing an update that was interrupted\u2026',
+      }[j.step] || 'Updating\u2026';
+    },
+    updateOutcome(job) {
+      const r = job.result, problems = [], moved = [];
+      const walk = deps => (deps || []).forEach(d => {
+        if (d.error) problems.push(d.name + ' could not be reconnected: ' + d.error);
+        else if (d.warning) problems.push(d.name + ' was reconnected, but: ' + d.warning);
+        else moved.push(d.name);
+        walk(d.dependents);
+      });
+      const sentence = s => s.charAt(0).toUpperCase() + s.slice(1);
+      if (r.error) problems.push(sentence(r.error));
+      if (r.warning) problems.push(sentence(r.warning));
+      walk(r.dependents);
+      const title = { 'recreated': job.name + ' is updated', 'unchanged': job.name + ' is up to date', 'refused': job.name + ' was not updated', 'rolled-back': job.name + ' was not updated' }[r.outcome] || job.name + ' needs a look';
+      const text = {
+        'recreated': r.stopped ? 'It now has the newest image. The container is still stopped, so the new version has not been checked.' : 'The container runs the newest image.',
+        'unchanged': 'There was nothing newer to download. The container was left alone.',
+        'refused': 'Nothing was changed.',
+        'rolled-back': 'The new version did not work, so the previous one is back.',
+      }[r.outcome] || 'The new version did not work, and the previous one could not be put back.';
+      return { view: 'done', name: job.name, title, text, problems, moved: moved.join(', '), log: r.log || '', plan: null, error: '' };
+    },
+
     // ---- Image Updates ----
-    async fetchUpdates() {
+    async fetchUpdates(skipJob) {
+      if (!skipJob) this.fetchUpdateJob(); // also picks up one started elsewhere
       const mySeq = ++this._updateReqSeq;
       try {
         const resp = await fetch('/api/updates');
@@ -7498,9 +8068,10 @@ function app() {
       }
     },
     updateLabel(c) {
+      if (this.isUpdating(c)) return 'Updating';
       switch (this._updateState(c)) {
         case 'outdated': return 'Outdated';
-        case 'uptodate': return 'Up to date';
+        case 'uptodate': return 'Current';
         case 'local': return 'Local';
         case 'noaccess': return 'No access';
         default: return '\u2014'; // pending + other (pinned, tagless, network)
@@ -7514,7 +8085,7 @@ function app() {
         case 'local': return 'Locally built image — no registry to check';
         case 'noaccess': return 'Registry requires login — add credentials in Tools → Image Updates → Private registry login';
         case 'outdated': return u.image + ' — new image available';
-        case 'uptodate': return u.image + ' — checked ' + this.formatEventTime(u.checkedAt);
+        case 'uptodate': return 'Up to date: ' + u.image + ', checked ' + this.formatEventTime(u.checkedAt);
       }
       // "other" catches pinned, tagless, and transient errors. Surface the
       // underlying reason in the tooltip so curious users still see it.

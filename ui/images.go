@@ -253,6 +253,11 @@ func (app *App) handleRemoveImage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "Invalid image ID")
 		return
 	}
+	if !app.imageWork.TryLock() {
+		writeError(w, 409, "A container is being updated or images are being cleaned up. Try again when that is done")
+		return
+	}
+	defer app.imageWork.Unlock()
 
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
@@ -272,6 +277,12 @@ func (app *App) handleRemoveImage(w http.ResponseWriter, r *http.Request) {
 
 // handlePruneImages removes dangling-only or all unused images
 func (app *App) handlePruneImages(w http.ResponseWriter, r *http.Request) {
+	if !app.imageWork.TryLock() {
+		writeError(w, 409, "A container is being updated or images are being cleaned up. Try again when that is done")
+		return
+	}
+	defer app.imageWork.Unlock()
+
 	mode := r.URL.Query().Get("mode")
 	if mode != "dangling" {
 		mode = "all"

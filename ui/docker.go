@@ -6,6 +6,7 @@ import (
 	"math"
 	"runtime"
 	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -67,6 +68,15 @@ func (app *App) ListContainers(ctx context.Context) ([]Container, error) {
 			}
 		}
 	}
+
+	// The old container of an update in progress is not a container of its own.
+	raw = slices.DeleteFunc(raw, func(c container.Summary) bool {
+		if len(c.Names) == 0 {
+			return false
+		}
+		n := strings.TrimPrefix(c.Names[0], "/")
+		return n == unraidHelper || isSwapName(n) && app.updater.Works(n)
+	})
 
 	containers := make([]Container, len(raw))
 	cfg, cfgErr := ReadConfig(configPath)

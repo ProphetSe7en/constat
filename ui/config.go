@@ -55,6 +55,14 @@ type ConfigData struct {
 	UpdateCheckEnabled  string `json:"updateCheckEnabled"`  // "true" or "false"
 	UpdateCheckInterval string `json:"updateCheckInterval"` // e.g. "12h", "6h", "24h"
 	UpdateExclude       string `json:"updateExclude"`       // comma-separated container names to skip
+	UnraidStatus        string `json:"unraidStatus"`        // "true": tell Unraid's Docker page about updates
+	// Automatic updates
+	AutoUpdateEnabled string `json:"autoUpdateEnabled"` // "true" or "false"
+	AutoUpdateTime    string `json:"autoUpdateTime"`    // "HH:MM"
+	AutoUpdateDays    string `json:"autoUpdateDays"`    // "mon,tue,...", empty = every day
+	AutoUpdateMode    string `json:"autoUpdateMode"`    // "only" or "except"
+	AutoUpdateOnly    string `json:"autoUpdateOnly"`    // container names, for mode "only"
+	AutoUpdateExcept  string `json:"autoUpdateExcept"`  // container names, for mode "except"
 	// Display
 	Timezone       string `json:"timezone"`
 	TimeFormat     string `json:"timeFormat"`     // "24h" or "12h"
@@ -349,6 +357,25 @@ func ReadConfig(path string) (*ConfigData, error) {
 		data.UpdateCheckInterval = "12h"
 	}
 	data.UpdateExclude = values["UPDATE_EXCLUDE"]
+	data.UnraidStatus = values["UNRAID_STATUS"]
+	if data.UnraidStatus == "" {
+		data.UnraidStatus = "false"
+	}
+	data.AutoUpdateEnabled = values["AUTO_UPDATE_ENABLED"]
+	if data.AutoUpdateEnabled == "" {
+		data.AutoUpdateEnabled = "false"
+	}
+	data.AutoUpdateTime = values["AUTO_UPDATE_TIME"]
+	if data.AutoUpdateTime == "" {
+		data.AutoUpdateTime = "04:00"
+	}
+	data.AutoUpdateDays = values["AUTO_UPDATE_DAYS"]
+	data.AutoUpdateMode = values["AUTO_UPDATE_MODE"]
+	if data.AutoUpdateMode == "" {
+		data.AutoUpdateMode = "only"
+	}
+	data.AutoUpdateOnly = values["AUTO_UPDATE_ONLY"]
+	data.AutoUpdateExcept = values["AUTO_UPDATE_EXCEPT"]
 	data.Timezone = values["TIMEZONE"]
 	if data.Timezone == "" {
 		data.Timezone = os.Getenv("TZ")
@@ -447,6 +474,13 @@ func WriteConfig(path string, data *ConfigData) error {
 		"UPDATE_CHECK_ENABLED":    data.UpdateCheckEnabled,
 		"UPDATE_CHECK_INTERVAL":   data.UpdateCheckInterval,
 		"UPDATE_EXCLUDE":          data.UpdateExclude,
+		"UNRAID_STATUS":           data.UnraidStatus,
+		"AUTO_UPDATE_ENABLED":     data.AutoUpdateEnabled,
+		"AUTO_UPDATE_TIME":        data.AutoUpdateTime,
+		"AUTO_UPDATE_DAYS":        data.AutoUpdateDays,
+		"AUTO_UPDATE_MODE":        data.AutoUpdateMode,
+		"AUTO_UPDATE_ONLY":        data.AutoUpdateOnly,
+		"AUTO_UPDATE_EXCEPT":      data.AutoUpdateExcept,
 		"AUTHENTICATION":          data.Authentication,
 		"AUTHENTICATION_REQUIRED": data.AuthenticationRequired,
 		"TRUSTED_PROXIES":         data.TrustedProxies,

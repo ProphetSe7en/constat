@@ -1153,6 +1153,11 @@ func (app *App) handleUpdateConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := validateAutoUpdate(&config); err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+
 	// Validate time format
 	if config.TimeFormat != "" && config.TimeFormat != "24h" && config.TimeFormat != "12h" {
 		writeError(w, 400, "timeFormat must be '24h' or '12h'")

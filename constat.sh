@@ -81,6 +81,7 @@ declare -a MEM_RULE_DURATION=()
 declare -a MEM_RULE_MAX_TRIGGERS=()
 declare -a MEM_RULE_MAX_WINDOW=()
 declare -a MEM_RULE_METRIC=()
+QUIET_FILE="/tmp/constat-quiet.tsv"  # containers the web UI is updating right now
 MEM_USAGE_FILE="/tmp/constat-mem.tsv"  # written by the web UI's stats collector
 declare -A MEM_EXCEEDED_SINCE=()
 declare -A MEM_LAST_ACTION=()
@@ -126,6 +127,24 @@ should_exclude() {
         ex=$(echo "$ex" | xargs)  # trim whitespace
         [ "$name" = "$ex" ] && return 0
     done
+    return 1
+}
+
+# While the web UI updates a container, its stops and starts are not news. The
+# web UI sends one message with the result instead. The old and a failed new
+# container carry a name ending for as long as the swap lasts.
+# Right after an update only late starts and stops are left out: pass "health"
+# as the second argument to let a container that turns unhealthy through.
+being_updated() {
+    case "$1" in *-constat-old|*-constat-failed|constat-unraid-status) return 0 ;; esac
+    [ -s "$QUIET_FILE" ] || return 1
+    local n until state now
+    now=$(date +%s)
+    while IFS=$'\t' read -r n until state; do
+        [ "$n" = "$1" ] || continue
+        [ "$2" = "health" ] && [ "$state" = "late" ] && return 1
+        [ "$now" -lt "${until:-0}" ] && return 0
+    done < "$QUIET_FILE"
     return 1
 }
 
@@ -187,6 +206,9 @@ network_parent_check() {
 
         local parent_state="${state_map[$parent_name]:-unknown}"
         local dep_state="${state_map[$dependent]:-unknown}"
+
+        being_updated "$dependent" && continue
+        being_updated "$parent_name" && continue
 
         # Only care about running dependents
         [ "$dep_state" != "running" ] && continue
@@ -456,6 +478,7 @@ memory_check() {
         local duration=${MEM_RULE_DURATION[$idx]}
         local rule_key="rule_${idx}"
 
+        being_updated "$name" && continue
         if [ "${MEM_RULE_METRIC[$idx]}" = "process" ] && [ "$have_process" != "true" ]; then
             # No process figure this round (web UI not writing yet):
             # leave the rule and its timer as they are.
@@ -939,6 +962,13 @@ while $RUNNING; do
 
         # Skip excluded containers
         should_exclude "$name" && continue
+
+        event_kind=""
+        [ "$action" = "health_status: unhealthy" ] && event_kind="health"
+        if being_updated "$name" "$event_kind"; then
+            unset 'UNHEALTHY_CONTAINERS[$name]'
+            continue
+        fi
 
         # Categorize action
         # Note: docker stop generates kill → die(0) → stop. We only report:

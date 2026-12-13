@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -42,6 +43,8 @@ type UpdateChecker struct {
 	checkProgress  int    // containers processed in current run
 	checkTotal     int    // total containers queued for current run
 	checkCurrent   string // container currently being checked
+	runStarted     time.Time
+	updated        map[string]time.Time // containers Constat has updated since it started
 }
 
 // NewUpdateChecker creates a new update checker
@@ -63,7 +66,7 @@ func (uc *UpdateChecker) Run(ctx context.Context) {
 
 	// Initial check if stale
 	if uc.shouldRun() {
-		uc.runCheck(ctx)
+		uc.notifyNew(uc.runCheck(ctx))
 	}
 
 	for {
@@ -73,10 +76,10 @@ func (uc *UpdateChecker) Run(ctx context.Context) {
 			return
 		case <-ticker.C:
 			if uc.shouldRun() {
-				uc.runCheck(ctx)
+				uc.notifyNew(uc.runCheck(ctx))
 			}
 		case <-uc.manualTrigger:
-			uc.runCheck(ctx)
+			uc.notifyNew(uc.runCheck(ctx))
 		}
 	}
 }
@@ -107,13 +110,29 @@ func parseInterval(s string) time.Duration {
 	return 12 * time.Hour
 }
 
-func (uc *UpdateChecker) runCheck(ctx context.Context) {
+// CheckNow runs a check, or waits for the one that is running, and returns
+// the containers that have become outdated since the last one.
+func (uc *UpdateChecker) CheckNow(ctx context.Context) []string {
+	for uc.IsChecking() {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(time.Second):
+		}
+	}
+	return uc.runCheck(ctx)
+}
+
+// runCheck asks the registries about every container. It returns the names
+// of the ones that were not known to be outdated before.
+func (uc *UpdateChecker) runCheck(ctx context.Context) []string {
 	uc.mu.Lock()
 	if uc.checking {
 		uc.mu.Unlock()
-		return
+		return nil
 	}
 	uc.checking = true
+	uc.runStarted = time.Now()
 	uc.checkProgress = 0
 	uc.checkTotal = 0
 	uc.checkCurrent = ""
@@ -135,7 +154,7 @@ func (uc *UpdateChecker) runCheck(ctx context.Context) {
 	cfg, err := ReadConfig(configPath)
 	if err != nil {
 		log.Printf("Updates: failed to read config: %v", err)
-		return
+		return nil
 	}
 
 	// Snapshot registry auths once up front. All per-container auth lookups
@@ -161,8 +180,11 @@ func (uc *UpdateChecker) runCheck(ctx context.Context) {
 	containers, err := uc.docker.ContainerList(ctx, container.ListOptions{All: true})
 	if err != nil {
 		log.Printf("Updates: failed to list containers: %v", err)
-		return
+		return nil
 	}
+	containers = slices.DeleteFunc(containers, func(c container.Summary) bool {
+		return len(c.Names) > 0 && isSwapName(strings.TrimPrefix(c.Names[0], "/"))
+	})
 
 	// Single pass: collect names, build the "currently exists" set for
 	// stale-result cleanup, and compute the progress total (excluding any
@@ -205,7 +227,7 @@ func (uc *UpdateChecker) runCheck(ctx context.Context) {
 		// Check for shutdown
 		select {
 		case <-ctx.Done():
-			return
+			return nil
 		default:
 		}
 
@@ -397,7 +419,11 @@ func (uc *UpdateChecker) runCheck(ctx context.Context) {
 
 	log.Printf("Updates: complete — %d checked, %d up to date, %d updates, %d new", len(containers), len(containers)-totalUpdates, totalUpdates, len(newUpdateNames))
 
-	// Discord notification only for NEW updates
+	return newUpdateNames
+}
+
+// notifyNew tells about containers that have become outdated.
+func (uc *UpdateChecker) notifyNew(newUpdateNames []string) {
 	if len(newUpdateNames) > 0 {
 		var lines []string
 		uc.mu.RLock()
@@ -482,8 +508,29 @@ func extractDigestFromRepoDigests(repoDigests []string) string {
 
 func (uc *UpdateChecker) setResult(name string, status *UpdateStatus) {
 	uc.mu.Lock()
+	defer uc.mu.Unlock()
+	if uc.updated[name].After(uc.runStarted) {
+		return // looked at the container from before the update
+	}
 	uc.results[name] = status
+}
+
+// MarkUpdated notes that a container runs the newest image, so it is not
+// shown as outdated until the next check.
+func (uc *UpdateChecker) MarkUpdated(name string, at time.Time) {
+	uc.mu.Lock()
+	if uc.updated == nil {
+		uc.updated = make(map[string]time.Time)
+	}
+	uc.updated[name] = time.Now()
+	if old := uc.results[name]; old != nil {
+		now := *old // the old one may be on its way out as JSON
+		now.HasUpdate, now.Error = false, ""
+		now.LocalDigest, now.CheckedAt = now.RemoteDigest, at
+		uc.results[name] = &now
+	}
 	uc.mu.Unlock()
+	uc.saveToDisk()
 }
 
 // GetResults returns a copy of all update check results
@@ -535,9 +582,9 @@ func (uc *UpdateChecker) saveToDisk() {
 		Results     map[string]*UpdateStatus `json:"results"`
 		LastFullRun time.Time                `json:"lastFullRun"`
 	}{uc.results, uc.lastFullRun}
-	uc.mu.RUnlock()
-
+	// Under the lock: a check and an update can both be at work.
 	raw, err := json.MarshalIndent(data, "", "  ")
+	uc.mu.RUnlock()
 	if err != nil {
 		log.Printf("Updates: failed to marshal: %v", err)
 		return

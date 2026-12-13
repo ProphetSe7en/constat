@@ -26,6 +26,24 @@ type VolumeInfo struct {
 	Status         string   `json:"status"` // "in-use", "unused"
 	Containers     int      `json:"containers"`
 	ContainerNames []string `json:"containerNames"`
+	// Anonymous is set on a volume Docker made without a name. Cleanup only
+	// removes those; a named volume may be waiting for its container.
+	Anonymous bool `json:"anonymous"`
+}
+
+// anonymousVolumeLabel is put on every volume made without a name.
+const anonymousVolumeLabel = "com.docker.volume.anonymous"
+
+// anonymousVolumes is the prune filter for unused volumes without a name.
+// Engines with an API older than 1.42 prune named volumes too when the
+// filter is empty, so the label is always asked for.
+func anonymousVolumes() filters.Args {
+	return filters.NewArgs(filters.Arg("label", anonymousVolumeLabel))
+}
+
+func isAnonymousVolume(labels map[string]string) bool {
+	_, ok := labels[anonymousVolumeLabel]
+	return ok
 }
 
 // listVolumes returns all local volumes classified by usage status
@@ -80,6 +98,7 @@ func (app *App) listVolumes(ctx context.Context) ([]VolumeInfo, error) {
 			Status:         status,
 			Containers:     containerCount,
 			ContainerNames: containerNames,
+			Anonymous:      isAnonymousVolume(v.Labels),
 		})
 	}
 
@@ -108,13 +127,16 @@ func (app *App) handleListVolumes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var inUse, unused int
+	var inUse, unused, kept int
 	for _, v := range volumes {
 		switch v.Status {
 		case "in-use":
 			inUse++
 		case "unused":
 			unused++
+			if !v.Anonymous {
+				kept++
+			}
 		}
 	}
 
@@ -122,6 +144,7 @@ func (app *App) handleListVolumes(w http.ResponseWriter, r *http.Request) {
 		"volumes": volumes,
 		"inUse":   inUse,
 		"unused":  unused,
+		"kept":    kept, // unused, but named: only removed one by one
 	})
 }
 
@@ -146,12 +169,12 @@ func (app *App) handleRemoveVolume(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{"status": "removed"})
 }
 
-// handlePruneVolumes removes all unused volumes
+// handlePruneVolumes removes the unused volumes without a name
 func (app *App) handlePruneVolumes(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
 
-	report, err := app.docker.VolumesPrune(ctx, filters.NewArgs())
+	report, err := app.docker.VolumesPrune(ctx, anonymousVolumes())
 	if err != nil {
 		writeError(w, 500, fmt.Sprintf("Failed to prune volumes: %v", err))
 		return
