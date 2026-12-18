@@ -56,6 +56,7 @@ type ConfigData struct {
 	UpdateCheckInterval string `json:"updateCheckInterval"` // e.g. "12h", "6h", "24h"
 	UpdateExclude       string `json:"updateExclude"`       // comma-separated container names to skip
 	UnraidStatus        string `json:"unraidStatus"`        // "true": tell Unraid's Docker page about updates
+	RemoveOldImage      string `json:"removeOldImage"`      // "true": delete the previous image after an update
 	// Automatic updates
 	AutoUpdateEnabled string `json:"autoUpdateEnabled"` // "true" or "false"
 	AutoUpdateTime    string `json:"autoUpdateTime"`    // "HH:MM"
@@ -357,6 +358,10 @@ func ReadConfig(path string) (*ConfigData, error) {
 		data.UpdateCheckInterval = "12h"
 	}
 	data.UpdateExclude = values["UPDATE_EXCLUDE"]
+	data.RemoveOldImage = values["UPDATE_REMOVE_OLD_IMAGE"]
+	if data.RemoveOldImage == "" {
+		data.RemoveOldImage = "false"
+	}
 	data.UnraidStatus = values["UNRAID_STATUS"]
 	if data.UnraidStatus == "" {
 		data.UnraidStatus = "false"
@@ -475,6 +480,7 @@ func WriteConfig(path string, data *ConfigData) error {
 		"UPDATE_CHECK_INTERVAL":   data.UpdateCheckInterval,
 		"UPDATE_EXCLUDE":          data.UpdateExclude,
 		"UNRAID_STATUS":           data.UnraidStatus,
+		"UPDATE_REMOVE_OLD_IMAGE": data.RemoveOldImage,
 		"AUTO_UPDATE_ENABLED":     data.AutoUpdateEnabled,
 		"AUTO_UPDATE_TIME":        data.AutoUpdateTime,
 		"AUTO_UPDATE_DAYS":        data.AutoUpdateDays,

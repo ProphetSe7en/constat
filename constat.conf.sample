@@ -154,6 +154,10 @@ AUTO_UPDATE_MODE="only"
 AUTO_UPDATE_ONLY=""
 AUTO_UPDATE_EXCEPT=""
 
+# Delete the image a container used before, once an update has worked.
+# Without this, the old image stays until the image cleanup removes it.
+UPDATE_REMOVE_OLD_IMAGE="false"
+
 # Unraid only: let the Docker page show a container as up to date after
 # Constat has updated it.
 UNRAID_STATUS="false"

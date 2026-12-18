@@ -21,11 +21,13 @@ func TestBatchMessage(t *testing.T) {
 		{"only refusals, the page shows them", []RecreateResult{{Name: "a", Outcome: RecreateRefused, Error: "no"}}, false, "", nil, true},
 		{"refused on schedule", []RecreateResult{{Name: "a", Outcome: RecreateRefused, Error: "no network"}}, true,
 			"Automatic Updates With Problems", []string{"**a** was not updated: no network"}, false},
-		{"good", []RecreateResult{good, {Name: "db", Outcome: RecreateDone}}, false, "Containers Updated", []string{"Updated (2): web, db"}, true},
+		{"good", []RecreateResult{good, {Name: "db", Outcome: RecreateDone}}, false, "Containers Updated", []string{"2 containers updated:\n• **web** — `me/web`\n• **db** — `db`"}, true},
 		{"one bad", []RecreateResult{good, {Name: "db", Outcome: RecreateRolledBack, Error: "it stopped"}}, true,
-			"Automatic Updates With Problems", []string{"Updated (1): web", "**db** could not be updated. The previous version is back.", "it stopped"}, false},
+			"Automatic Updates With Problems", []string{"1 container updated:\n• **web** — `me/web`", "**db** could not be updated. The previous version is back.", "it stopped"}, false},
+		{"stopped", []RecreateResult{{Name: "app", Image: "me/app", Outcome: RecreateDone, Stopped: true}}, false,
+			"Containers Updated", []string{"• **app** — `me/app` (still stopped)"}, true},
 		{"lost dependent", []RecreateResult{{Name: "vpn", Outcome: RecreateDone, Dependents: []RecreateResult{{Name: "qbit", Outcome: RecreateFailed, Error: "gone"}}}}, false,
-			"Containers Updated With Problems", []string{"Updated (1): vpn", "**qbit** could not be reconnected: gone"}, false},
+			"Containers Updated With Problems", []string{"1 container updated:\n• **vpn** — `vpn`", "**qbit** could not be reconnected: gone"}, false},
 	} {
 		title, text, ok := batchMessage(c.results, c.scheduled)
 		if title != c.title || ok != c.ok {

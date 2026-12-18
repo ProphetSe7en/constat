@@ -4,7 +4,7 @@
 
 Watch your Docker containers from the browser: live stats, health, logs and events, with automatic restarts and notifications to Discord and Gotify.
 
-Constat shows every container on the host with its CPU, memory, disk and network use. It restarts containers that turn unhealthy, warns you or restarts them when they use too much memory, and tells you when a newer image is available. Sequences start and stop groups of containers in the right order, and can react on their own when a container they depend on goes down.
+Constat shows every container on the host with its CPU, memory, disk and network use. It restarts containers that turn unhealthy, warns you or restarts them when they use too much memory, tells you when a newer image is available, and can update the container for you. Sequences start and stop groups of containers in the right order, and can react on their own when a container they depend on goes down.
 
 ![Constat containers view](docs/images/containers.png)
 
@@ -28,8 +28,8 @@ Constat shows every container on the host with its CPU, memory, disk and network
 
 - **Auto-restart:** containers with the label `constat.restart=true` are restarted when they turn unhealthy. If a container keeps failing, Constat stops it after the number of tries you set and sends you a message.
 - **Memory watch:** a limit per container. When it stays above the limit for the time you choose, Constat warns you or restarts the container.
-- **Image update checks:** see which containers have a newer image on the registry, without pulling anything. Private registries are supported.
-- **Cleanup:** remove unused images and volumes on a schedule or by hand. A keep list, an age limit and the label `constat.keep=true` protect images you want to keep.
+- **Image updates:** see which containers have a newer image. Update one container, several at once, or let Constat do it on a schedule. If a new version does not start properly, the previous one is put back. Private registries are supported.
+- **Cleanup:** remove unused images and volumes on a schedule or by hand. A keep list, an age limit and the label `constat.keep=true` protect images you want to keep. Volumes with a name are never removed by the scheduled cleanup.
 - **Healthcheck suggestions:** for common images without a healthcheck, Constat suggests one you can paste into the container settings.
 
 ### Sequences
@@ -142,9 +142,15 @@ Add a rule under **Tools > Memory Watch**: a container, a limit (for example `4g
 
 A restart rule can be limited to a number of restarts in a time window, for example 3 in 24 hours. When it reaches that limit, Constat stops the container instead of restarting it again.
 
-### Image update checks
+### Image updates
 
-Turn the checks on under **Tools > Image Updates** and choose how often they run. Containers with a newer image are marked **Outdated** in the table. Constat compares the image digest with the registry and never pulls anything.
+Turn the checks on under **Tools > Image Updates** and choose how often they run. Containers with a newer image are marked **Outdated** in the table. The check only compares versions. Nothing is downloaded until you update a container or turn on automatic updates.
+
+- **One container:** open it in the table and click **Update**.
+- **Several at once:** click **Update all** and choose which ones.
+- **On a schedule:** turn on **Automatic updates** and choose the time, the days and the containers. It is off by default.
+
+Settings and volumes are kept. [Updating containers](docs/UPDATES.md) explains what happens during an update, what Constat cannot update, and how to make Unraid's Docker page show the right status.
 
 Public images need no setup. For private images, add a login under **Private registry login**:
 
@@ -166,6 +172,8 @@ The scheduled run and **Delete all unused** never remove:
 
 Each kept image shows why it was kept.
 
+Volumes work differently. The scheduled run and **Delete all unnamed** only remove unused volumes without a name. You can still delete a named volume yourself, one at a time.
+
 ### Docker socket proxy
 
 To avoid mounting the socket, point Constat at a socket proxy:
@@ -174,7 +182,7 @@ To avoid mounting the socket, point Constat at a socket proxy:
 -e DOCKER_HOST=tcp://dockerproxy:2375
 ```
 
-The proxy must allow write access for restarts, start and stop. With a read-only proxy Constat can only watch.
+The proxy must allow write access to start, stop, restart and update containers. With a read-only proxy Constat can only watch. Constat cannot update the proxy it connects through.
 
 ## Authentication
 

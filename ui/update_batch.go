@@ -279,7 +279,11 @@ func batchMessage(results []RecreateResult, scheduled bool) (title, text string,
 		told = true
 		_, t, fine := updateMessage(res, image)
 		if res.Outcome == RecreateDone {
-			updated = append(updated, res.Name)
+			line := updatedLine(res.Name, image)
+			if res.Stopped {
+				line += " (still stopped)"
+			}
+			updated = append(updated, line)
 			if _, rest, more := strings.Cut(t, "\n"); more && (!fine || res.Warning != "") {
 				problems = append(problems, fmt.Sprintf("**%s** is updated, but:\n%s", res.Name, rest))
 			}
@@ -300,7 +304,11 @@ func batchMessage(results []RecreateResult, scheduled bool) (title, text string,
 	}
 	var parts []string
 	if len(updated) > 0 {
-		parts = append(parts, fmt.Sprintf("Updated (%d): %s", len(updated), strings.Join(updated, ", ")))
+		what := "containers"
+		if len(updated) == 1 {
+			what = "container"
+		}
+		parts = append(parts, fmt.Sprintf("%d %s updated:\n%s", len(updated), what, strings.Join(updated, "\n")))
 	}
 	if !ok {
 		title += " With Problems"

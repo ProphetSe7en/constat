@@ -1,5 +1,43 @@
 # Changelog
 
+## v0.11.0
+
+Constat can now update your containers: one at a time, several at once, or on a schedule. Nothing is updated until you click Update or turn on automatic updates.
+
+### Highlights
+
+- Update a container from the Web UI. If the new version does not work, the previous one is put back.
+- Update several containers at once, or on a schedule.
+- When Constat updates a VPN container, it reconnects the containers that run through it.
+- Optional: Unraid's Docker page shows containers updated by Constat as up to date.
+- Volume cleanup never removes volumes that have a name.
+
+### New: Container updates
+
+**Update button.** An outdated container has an **Update** button. Constat downloads the new image while the container keeps running and creates a new container with the same settings, networks and volumes. It stops the old container before it starts the new one, so the two never run at the same time. When the new one passes its healthcheck, or stays up for 20 seconds if it has none, the old one is removed. If the new one does not work, the old one is put back.
+
+**Containers that share a network.** Apps that use another container's network, such as apps behind a VPN container, are connected again after that container is updated. The dialog lists them before you start. If ContainerNetwork AutoFix looks after that container, Constat leaves the job to it.
+
+**Update all.** Choose among all outdated containers and update them one at a time. If one fails, the rest continue. **Stop after this one** ends the run after the current container.
+
+**Automatic updates.** Choose the time, the days and the containers: only the ones you select, or all except the ones you select. Stopped containers are skipped. So is a version that did not work last time, until there is a newer one. **Last run** shows what was updated, what was skipped and why.
+
+**Remove the old image.** Turn on **Remove the old image** to delete the image a container used before, once its update has worked. Without it, old images stay until the image cleanup removes them. An image that another container still uses is kept.
+
+**One message per update.** Discord and Gotify get one message when an update or a run of several is done.
+
+**Docker Compose.** An updated container keeps the labels Compose uses, so `docker compose up` still recognizes it.
+
+**Unraid's update status.** Unraid's Docker page only knows about updates it has done itself, and keeps saying **update ready** after an update from another tool. Turn on **Update Unraid's status** under **Tools > Image Updates**, and Constat corrects it after each update. A small helper container makes the change and is removed right away.
+
+[Updating containers](docs/UPDATES.md) explains how it works and what Constat cannot update.
+
+### Changed
+
+- **Faster update check.** Four containers are checked at the same time, and an image used by several containers is looked up once. On a server with 70 containers the check takes about 15 seconds instead of a minute.
+- **Volume cleanup keeps named volumes.** The scheduled cleanup and **Delete all unnamed** only remove unused volumes without a name, on every Docker version. You can still delete a named volume yourself. Before a bulk delete, the dialog lists what will be removed.
+- **Container table:** a container without a newer image shows a quiet **Current** badge instead of a coloured one. Numbers no longer wrap, and Network and Disk I/O show one direction per line. The Groups view uses the same layout.
+
 ## v0.10.0
 
 Sequences are rebuilt around stages, auto-restart is more predictable, and the Containers tab shows process memory and disk use. Existing sequences, memory rules and settings carry over without any changes on your side.

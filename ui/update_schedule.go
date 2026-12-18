@@ -14,9 +14,9 @@ import (
 var weekdays = []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"} // as time.Weekday
 
 func validateAutoUpdate(c *ConfigData) error {
-	for _, v := range []string{c.UnraidStatus, c.AutoUpdateEnabled} {
+	for _, v := range []string{c.UnraidStatus, c.AutoUpdateEnabled, c.RemoveOldImage} {
 		if v != "" && v != "true" && v != "false" {
-			return errors.New("unraidStatus and autoUpdateEnabled must be 'true' or 'false'")
+			return errors.New("unraidStatus, autoUpdateEnabled and removeOldImage must be 'true' or 'false'")
 		}
 	}
 	if c.AutoUpdateTime != "" {

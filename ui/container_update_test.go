@@ -21,7 +21,7 @@ func TestUpdateMessage(t *testing.T) {
 		ok    bool
 	}{
 		"updated": {RecreateResult{Name: "app", Outcome: RecreateDone, Dependents: []RecreateResult{{Name: "a", Outcome: RecreateDone}}},
-			"Container Updated", []string{"**app** runs the newest `img`", "Reconnected to its network: a"}, true},
+			"Container Updated", []string{"• **app** — `img`", "Reconnected to its network: a"}, true},
 		"stopped": {RecreateResult{Name: "app", Outcome: RecreateDone, Stopped: true}, "Container Updated", []string{"still stopped"}, true},
 		"dependent lost": {RecreateResult{Name: "app", Outcome: RecreateDone, Dependents: []RecreateResult{{Name: "a", Outcome: RecreateFailed, Error: "boom"}}},
 			"Container Updated", []string{"**a** could not be reconnected: boom"}, false},

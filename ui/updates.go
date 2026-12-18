@@ -221,190 +221,40 @@ func (uc *UpdateChecker) runCheck(ctx context.Context) []string {
 	}
 	uc.mu.RUnlock()
 
-	var newUpdateNames []string
-
-	for _, c := range containers {
-		// Check for shutdown
+	// A few containers are checked at once, and each image is asked about
+	// once, also when several containers use it. The number of registry
+	// requests stays the same as one at a time, or drops.
+	digests := &digestMemo{uc: uc, auth: authSnap, m: map[string]*digestEntry{}}
+	isNew := make([]bool, len(containers))
+	work := make(chan int)
+	var wg sync.WaitGroup
+	for range checkWorkers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range work {
+				isNew[i] = uc.checkOne(ctx, containers[i], excludeSet, previousUpdates, digests)
+			}
+		}()
+	}
+feed:
+	for i := range containers {
 		select {
 		case <-ctx.Done():
-			return nil
-		default:
+			break feed
+		case work <- i:
 		}
-
-		name := c.ID[:12]
-		if len(c.Names) > 0 {
-			name = strings.TrimPrefix(c.Names[0], "/")
+	}
+	close(work)
+	wg.Wait()
+	if ctx.Err() != nil {
+		return nil
+	}
+	var newUpdateNames []string
+	for i, c := range containers {
+		if isNew[i] {
+			newUpdateNames = append(newUpdateNames, containerName(c))
 		}
-
-		if excludeSet[strings.ToLower(name)] {
-			log.Printf("Updates: skipping %s (excluded)", name)
-			continue
-		}
-
-		// Progress is tracked per-iteration (one tick for every container
-		// we actually attempt — excluded ones were already subtracted from
-		// checkTotal above). The checkCurrent field is only used for the
-		// UI's "Checking name..." label.
-		uc.mu.Lock()
-		uc.checkCurrent = name
-		uc.checkProgress++
-		uc.mu.Unlock()
-
-		imageRef := c.Image
-		status := &UpdateStatus{
-			ContainerName: name,
-			Image:         imageRef,
-			CheckedAt:     time.Now(),
-		}
-
-		// Skip digest-pinned images
-		if strings.Contains(imageRef, "@sha256:") {
-			log.Printf("Updates: skipping %s (pinned image)", name)
-			status.Error = "pinned image"
-			uc.setResult(name, status)
-			continue
-		}
-
-		// Get local RepoDigests
-		imageInspect, _, err := uc.docker.ImageInspectWithRaw(ctx, c.ImageID)
-		if err != nil {
-			log.Printf("Updates: %s — inspect failed: %v", name, err)
-			status.Error = fmt.Sprintf("inspect failed: %v", err)
-			uc.setResult(name, status)
-			continue
-		}
-
-		if len(imageInspect.RepoDigests) == 0 {
-			log.Printf("Updates: skipping %s (local image)", name)
-			status.Error = "local image, no registry digest"
-			uc.setResult(name, status)
-			continue
-		}
-		status.LocalDigest = extractDigestFromRepoDigests(imageInspect.RepoDigests)
-
-		// When c.Image is a valid tag (the normal case), respect it — never
-		// override with RepoTags[0] because Docker may order multiple tags
-		// unpredictably and we'd report the wrong tag for multi-tagged images.
-		// Only fall back when c.Image is a bare "sha256:..." (tag displaced
-		// locally because the container template references a tag that no
-		// longer matches any local tag — common when an upstream repo gets
-		// renamed and the user updated their template but never re-pulled).
-		if strings.HasPrefix(imageRef, "sha256:") {
-			// 1. Prefer Config.Image from the container itself — that's the
-			//    user's intent at create time and is the most authoritative
-			//    source for "what should this be checked against".
-			if inspect, err := uc.docker.ContainerInspect(ctx, c.ID); err == nil &&
-				inspect.Config != nil && inspect.Config.Image != "" &&
-				!strings.HasPrefix(inspect.Config.Image, "sha256:") {
-				imageRef = inspect.Config.Image
-				status.Image = imageRef
-				log.Printf("Updates: %s — c.Image was sha256, recovered from container Config.Image: %s", name, imageRef)
-			} else if len(imageInspect.RepoTags) > 0 && imageInspect.RepoTags[0] != "<none>:<none>" {
-				// 2. Container inspect failed or also returned sha256 — fall
-				//    back to whatever tag the local image actually carries.
-				imageRef = imageInspect.RepoTags[0]
-				status.Image = imageRef
-				log.Printf("Updates: %s — c.Image was sha256, recovered from RepoTags: %s", name, imageRef)
-			}
-		}
-		if strings.HasPrefix(imageRef, "sha256:") {
-			// Tagless image — try to recover the tag from the OCI title label.
-			// Publishers like hotio set org.opencontainers.image.title to "name:tag"
-			// which lets us rebuild the full ref when combined with RepoDigests.
-			recovered := ""
-			repoName := ""
-			for _, rd := range imageInspect.RepoDigests {
-				if idx := strings.LastIndex(rd, "@"); idx >= 0 {
-					repoName = rd[:idx]
-					break
-				}
-			}
-			if repoName != "" && imageInspect.Config != nil {
-				if title := imageInspect.Config.Labels["org.opencontainers.image.title"]; title != "" {
-					if colonIdx := strings.LastIndex(title, ":"); colonIdx >= 0 && colonIdx < len(title)-1 {
-						tag := title[colonIdx+1:]
-						recovered = repoName + ":" + tag
-					}
-				}
-			}
-			if recovered != "" {
-				log.Printf("Updates: %s — tag recovered from image.title label: %s", name, recovered)
-				imageRef = recovered
-				status.Image = recovered
-			} else {
-				log.Printf("Updates: skipping %s (tagless image — original tag displaced locally)", name)
-				if repoName != "" {
-					status.Error = fmt.Sprintf("tagless local image — repull %s with your desired tag to enable update checks", repoName)
-					status.Image = repoName + " (tag unknown)"
-				} else {
-					status.Error = "tagless local image — repull the original tag to enable update checks"
-				}
-				uc.setResult(name, status)
-				continue
-			}
-		}
-
-		// Normalize image ref — ensure tag
-		if !strings.Contains(imageRef, ":") {
-			imageRef += ":latest"
-		}
-
-		// Ask the Docker daemon for the current remote digest. The daemon
-		// contacts the registry directly and handles bearer-token auth,
-		// multi-arch manifest lists, and redirects.
-		remoteDigest, err := uc.getRemoteDigest(ctx, imageRef, authSnap)
-		if err != nil {
-			// Fallback: if the registry says the image doesn't exist, the
-			// container reference is probably stale (e.g. user renamed the
-			// repo on GHCR but the container still points at the old name).
-			// Retry using whatever tag the local image is actually labeled
-			// with — that reflects the last successful pull.
-			errStr := strings.ToLower(err.Error())
-			isMissing := strings.Contains(errStr, "unauthorized") ||
-				strings.Contains(errStr, "manifest unknown") ||
-				strings.Contains(errStr, "not found") ||
-				strings.Contains(errStr, "repository name not known")
-			if isMissing && len(imageInspect.RepoTags) > 0 &&
-				imageInspect.RepoTags[0] != "<none>:<none>" &&
-				imageInspect.RepoTags[0] != imageRef {
-				altRef := imageInspect.RepoTags[0]
-				log.Printf("Updates: %s — %q failed (%s), retrying with local tag %q", name, imageRef, err, altRef)
-				if altDigest, altErr := uc.getRemoteDigest(ctx, altRef, authSnap); altErr == nil {
-					imageRef = altRef
-					status.Image = altRef
-					remoteDigest = altDigest
-					err = nil
-				}
-			}
-			if err != nil {
-				log.Printf("Updates: %s — registry error: %s", name, err)
-				status.Error = err.Error()
-				uc.setResult(name, status)
-				continue
-			}
-		}
-		status.RemoteDigest = remoteDigest
-
-		// Compare
-		localDigests := strings.Join(imageInspect.RepoDigests, " ")
-		status.HasUpdate = !strings.Contains(localDigests, remoteDigest)
-
-		if status.HasUpdate {
-			log.Printf("Updates: %s — UPDATE AVAILABLE (%s)", name, imageRef)
-			if !previousUpdates[name] {
-				newUpdateNames = append(newUpdateNames, name)
-			}
-		} else {
-			log.Printf("Updates: %s — up to date", name)
-		}
-
-		uc.setResult(name, status)
-		// No explicit rate limit here: the Docker daemon queues and
-		// serializes registry calls internally, and the registries we
-		// care about (GHCR, Docker Hub, GitLab, Quay) all tolerate
-		// back-to-back manifest HEAD requests at this cadence. The
-		// previous 1s sleep existed to throttle a regctl subprocess
-		// that has since been removed.
 	}
 
 	// Count total updates
@@ -437,6 +287,212 @@ func (uc *UpdateChecker) notifyNew(newUpdateNames []string) {
 		go sendDiscordMaintenance("Image Updates Available", description, 0xd29922)
 		go sendGotifyMaintenance("Image Updates Available", fmt.Sprintf("%d new update(s) available:\n\n%s", len(newUpdateNames), strings.Join(lines, "\n")))
 	}
+}
+
+
+// checkWorkers is how many containers are checked at the same time.
+const checkWorkers = 4
+
+func containerName(c container.Summary) string {
+	if len(c.Names) > 0 {
+		return strings.TrimPrefix(c.Names[0], "/")
+	}
+	return c.ID[:12]
+}
+
+// checkOne asks the registry about one container. It returns true when the
+// container is outdated and was not before.
+func (uc *UpdateChecker) checkOne(ctx context.Context, c container.Summary, excludeSet, previousUpdates map[string]bool, digests *digestMemo) (isNew bool) {
+	name := containerName(c)
+
+	if excludeSet[strings.ToLower(name)] {
+		log.Printf("Updates: skipping %s (excluded)", name)
+		return
+	}
+
+	// Progress is tracked per-iteration (one tick for every container
+	// we actually attempt — excluded ones were already subtracted from
+	// checkTotal above). The checkCurrent field is only used for the
+	// UI's "Checking name..." label.
+	uc.mu.Lock()
+	uc.checkCurrent = name
+	uc.checkProgress++
+	uc.mu.Unlock()
+
+	imageRef := c.Image
+	status := &UpdateStatus{
+		ContainerName: name,
+		Image:         imageRef,
+		CheckedAt:     time.Now(),
+	}
+
+	// Skip digest-pinned images
+	if strings.Contains(imageRef, "@sha256:") {
+		log.Printf("Updates: skipping %s (pinned image)", name)
+		status.Error = "pinned image"
+		uc.setResult(name, status)
+		return
+	}
+
+	// Get local RepoDigests
+	imageInspect, _, err := uc.docker.ImageInspectWithRaw(ctx, c.ImageID)
+	if err != nil {
+		log.Printf("Updates: %s — inspect failed: %v", name, err)
+		status.Error = fmt.Sprintf("inspect failed: %v", err)
+		uc.setResult(name, status)
+		return
+	}
+
+	if len(imageInspect.RepoDigests) == 0 {
+		log.Printf("Updates: skipping %s (local image)", name)
+		status.Error = "local image, no registry digest"
+		uc.setResult(name, status)
+		return
+	}
+	status.LocalDigest = extractDigestFromRepoDigests(imageInspect.RepoDigests)
+
+	// When c.Image is a valid tag (the normal case), respect it — never
+	// override with RepoTags[0] because Docker may order multiple tags
+	// unpredictably and we'd report the wrong tag for multi-tagged images.
+	// Only fall back when c.Image is a bare "sha256:..." (tag displaced
+	// locally because the container template references a tag that no
+	// longer matches any local tag — common when an upstream repo gets
+	// renamed and the user updated their template but never re-pulled).
+	if strings.HasPrefix(imageRef, "sha256:") {
+		// 1. Prefer Config.Image from the container itself — that's the
+		//    user's intent at create time and is the most authoritative
+		//    source for "what should this be checked against".
+		if inspect, err := uc.docker.ContainerInspect(ctx, c.ID); err == nil &&
+			inspect.Config != nil && inspect.Config.Image != "" &&
+			!strings.HasPrefix(inspect.Config.Image, "sha256:") {
+			imageRef = inspect.Config.Image
+			status.Image = imageRef
+			log.Printf("Updates: %s — c.Image was sha256, recovered from container Config.Image: %s", name, imageRef)
+		} else if len(imageInspect.RepoTags) > 0 && imageInspect.RepoTags[0] != "<none>:<none>" {
+			// 2. Container inspect failed or also returned sha256 — fall
+			//    back to whatever tag the local image actually carries.
+			imageRef = imageInspect.RepoTags[0]
+			status.Image = imageRef
+			log.Printf("Updates: %s — c.Image was sha256, recovered from RepoTags: %s", name, imageRef)
+		}
+	}
+	if strings.HasPrefix(imageRef, "sha256:") {
+		// Tagless image — try to recover the tag from the OCI title label.
+		// Publishers like hotio set org.opencontainers.image.title to "name:tag"
+		// which lets us rebuild the full ref when combined with RepoDigests.
+		recovered := ""
+		repoName := ""
+		for _, rd := range imageInspect.RepoDigests {
+			if idx := strings.LastIndex(rd, "@"); idx >= 0 {
+				repoName = rd[:idx]
+				break
+			}
+		}
+		if repoName != "" && imageInspect.Config != nil {
+			if title := imageInspect.Config.Labels["org.opencontainers.image.title"]; title != "" {
+				if colonIdx := strings.LastIndex(title, ":"); colonIdx >= 0 && colonIdx < len(title)-1 {
+					tag := title[colonIdx+1:]
+					recovered = repoName + ":" + tag
+				}
+			}
+		}
+		if recovered != "" {
+			log.Printf("Updates: %s — tag recovered from image.title label: %s", name, recovered)
+			imageRef = recovered
+			status.Image = recovered
+		} else {
+			log.Printf("Updates: skipping %s (tagless image — original tag displaced locally)", name)
+			if repoName != "" {
+				status.Error = fmt.Sprintf("tagless local image — repull %s with your desired tag to enable update checks", repoName)
+				status.Image = repoName + " (tag unknown)"
+			} else {
+				status.Error = "tagless local image — repull the original tag to enable update checks"
+			}
+			uc.setResult(name, status)
+			return
+		}
+	}
+
+	// Normalize image ref — ensure tag
+	if !strings.Contains(imageRef, ":") {
+		imageRef += ":latest"
+	}
+
+	// Ask the Docker daemon for the current remote digest. The daemon
+	// contacts the registry directly and handles bearer-token auth,
+	// multi-arch manifest lists, and redirects.
+	remoteDigest, err := digests.get(ctx, imageRef)
+	if err != nil {
+		// Fallback: if the registry says the image doesn't exist, the
+		// container reference is probably stale (e.g. user renamed the
+		// repo on GHCR but the container still points at the old name).
+		// Retry using whatever tag the local image is actually labeled
+		// with — that reflects the last successful pull.
+		errStr := strings.ToLower(err.Error())
+		isMissing := strings.Contains(errStr, "unauthorized") ||
+			strings.Contains(errStr, "manifest unknown") ||
+			strings.Contains(errStr, "not found") ||
+			strings.Contains(errStr, "repository name not known")
+		if isMissing && len(imageInspect.RepoTags) > 0 &&
+			imageInspect.RepoTags[0] != "<none>:<none>" &&
+			imageInspect.RepoTags[0] != imageRef {
+			altRef := imageInspect.RepoTags[0]
+			log.Printf("Updates: %s — %q failed (%s), retrying with local tag %q", name, imageRef, err, altRef)
+			if altDigest, altErr := digests.get(ctx, altRef); altErr == nil {
+				imageRef = altRef
+				status.Image = altRef
+				remoteDigest = altDigest
+				err = nil
+			}
+		}
+		if err != nil {
+			log.Printf("Updates: %s — registry error: %s", name, err)
+			status.Error = err.Error()
+			uc.setResult(name, status)
+			return
+		}
+	}
+	status.RemoteDigest = remoteDigest
+
+	// Compare
+	localDigests := strings.Join(imageInspect.RepoDigests, " ")
+	status.HasUpdate = !strings.Contains(localDigests, remoteDigest)
+
+	if status.HasUpdate {
+		log.Printf("Updates: %s — UPDATE AVAILABLE (%s)", name, imageRef)
+		isNew = !previousUpdates[name]
+	} else {
+		log.Printf("Updates: %s — up to date", name)
+	}
+
+	uc.setResult(name, status)
+	return isNew
+}
+
+// digestMemo remembers the registry's answer per image during one check.
+type digestMemo struct {
+	uc   *UpdateChecker
+	auth AuthSnapshot
+	mu   sync.Mutex
+	m    map[string]*digestEntry
+}
+
+type digestEntry struct {
+	once   sync.Once
+	digest string
+	err    error
+}
+
+func (d *digestMemo) get(ctx context.Context, ref string) (string, error) {
+	d.mu.Lock()
+	e := d.m[ref]
+	if e == nil {
+		e = &digestEntry{}
+		d.m[ref] = e
+	}
+	d.mu.Unlock()
+	e.once.Do(func() { e.digest, e.err = d.uc.getRemoteDigest(ctx, ref, d.auth) })
+	return e.digest, e.err
 }
 
 // getRemoteDigest asks the Docker daemon for the current registry digest of

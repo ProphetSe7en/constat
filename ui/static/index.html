@@ -3311,6 +3311,11 @@
                 <div style="margin-top:8px" x-show="autoInfo.last" x-text="autoLastText()"></div>
               </div>
             </template>
+            <div class="config-field">
+              <span class="config-label">Remove the old image</span>
+              <div class="config-toggle" :class="{ on: config.removeOldImage === 'true' }" @click="config.removeOldImage = config.removeOldImage === 'true' ? 'false' : 'true'; configDirty = true"></div>
+            </div>
+            <div class="config-hint">Deletes the image a container used before, once its update has worked. Without this, old images stay until the image cleanup removes them. An image that another container still uses is kept.</div>
             <template x-if="autoInfo.unraid">
               <div>
                 <div class="config-field">

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/client"
 )
 
@@ -276,6 +277,11 @@ func (u *ContainerUpdater) update(ctx context.Context, name string) RecreateResu
 	req := RecreateRequest{Name: name, Pull: true, LeaveDependents: u.cnafLooksAfter(ctx, name)}
 	res := u.rec.RecreateWithDependents(ctx, req)
 	log.Printf("Update: %s: %s %s", name, res.Outcome, res.Error)
+	if res.Outcome == RecreateDone && res.OldImageID != "" && res.OldImageID != res.NewImageID {
+		if cfg, err := ReadConfig(configPath); err == nil && cfg.RemoveOldImage == "true" {
+			u.removeOldImage(context.WithoutCancel(ctx), name, res.OldImageID)
+		}
+	}
 	if res.Outcome == RecreateDone || res.Outcome == RecreateUnchanged {
 		if u.app.updateChecker != nil {
 			u.app.updateChecker.MarkUpdated(name, started)
@@ -558,10 +564,9 @@ func updateMessage(res RecreateResult, image string) (title, text string, ok boo
 	switch res.Outcome {
 	case RecreateDone:
 		title = "Container Updated"
+		lines = append(lines, updatedLine(res.Name, image))
 		if res.Stopped {
-			lines = append(lines, fmt.Sprintf("**%s** now has the newest `%s`. It is still stopped, so the new version has not been checked.", res.Name, image))
-		} else {
-			lines = append(lines, fmt.Sprintf("**%s** runs the newest `%s`", res.Name, image))
+			lines = append(lines, "It is still stopped, so the new version has not been checked.")
 		}
 	case RecreateRolledBack:
 		title, ok = "Update Failed", false
@@ -597,6 +602,32 @@ func updateMessage(res RecreateResult, image string) (title, text string, ok boo
 		lines = append(lines, "Reconnected to its network: "+strings.Join(moved, ", "))
 	}
 	return title, strings.Join(lines, "\n"), ok
+}
+
+// removeOldImage deletes the image an updated container used before. It is
+// left alone when another container still uses it or it has the label
+// constat.keep=true; the image cleanup decides about it then.
+func (u *ContainerUpdater) removeOldImage(ctx context.Context, name, id string) {
+	ctx, cancel := context.WithTimeout(ctx, dockerTimeout)
+	defer cancel()
+	info, err := u.docker.ImageInspect(ctx, id)
+	if err != nil {
+		return // already gone
+	}
+	if info.Config != nil && info.Config.Labels["constat.keep"] == "true" {
+		return
+	}
+	if _, err := u.docker.ImageRemove(ctx, id, image.RemoveOptions{PruneChildren: true}); err != nil {
+		log.Printf("Update: %s: the old image is kept: %v", name, err)
+		return
+	}
+	log.Printf("Update: %s: removed the old image %s", name, shortID(strings.TrimPrefix(id, "sha256:")))
+}
+
+// updatedLine lists an updated container the same way the message about
+// available updates lists them.
+func updatedLine(name, image string) string {
+	return fmt.Sprintf("• **%s** — `%s`", name, image)
 }
 
 // recoveredMessage tells how an update that was cut off ended.
