@@ -16,7 +16,7 @@
   <Privileged>false</Privileged>
   <Support>https://discordapp.com/channels/492590071455940612/1486391669384417300</Support>
   <Project>https://github.com/ProphetSe7en/constat</Project>
-  <Overview>Watch your Docker containers from the browser: live stats, health, logs, auto-restart and notifications. Sequences start and stop groups of containers in order. The first visit asks you to create a login; devices on your local network skip it by default.</Overview>
+  <Overview>Watch your Docker containers from the browser: live stats, health, logs, auto-restart and notifications. Update containers one at a time, all at once or on a schedule, and get the old version back if the new one fails. Sequences start and stop groups of containers in order. The first visit asks you to create a login; devices on your local network skip it by default.</Overview>
   <Category>Tools:</Category>
   <ReadMe>https://raw.githubusercontent.com/prophetse7en/constat/main/README.md</ReadMe>
   <WebUI>http://[IP]:[PORT:7890]/</WebUI>
