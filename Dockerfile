@@ -1,7 +1,7 @@
 # Stage 1: Build Go binary
 FROM golang:1.27-alpine AS builder
 
-ARG VERSION=0.11.0
+ARG VERSION=0.11.1-dev
 
 WORKDIR /build
 COPY ui/ .
@@ -11,7 +11,7 @@ RUN CGO_ENABLED=0 go build -o constat-ui -ldflags="-s -w -X main.Version=${VERSI
 # Stage 2: Runtime
 FROM alpine:3.25
 
-ARG VERSION=0.11.0
+ARG VERSION=0.11.1-dev
 ENV CONSTAT_VERSION=${VERSION}
 LABEL org.opencontainers.image.version=${VERSION}
 LABEL maintainer="ProphetSe7en" \

@@ -61,7 +61,11 @@ func autoUpdateDue(c *ConfigData, now time.Time) (key string, due bool) {
 }
 
 // autoUpdateWants reports whether the schedule may update a container.
-func autoUpdateWants(c *ConfigData, name string) bool {
+// Constat itself only when that is ticked, whatever the mode.
+func autoUpdateWants(c *ConfigData, name string, self ...string) bool {
+	if len(self) > 0 && self[0] != "" && name == self[0] {
+		return c.AutoUpdateSelf == "true"
+	}
 	if c.AutoUpdateMode == "except" {
 		return !slices.Contains(nameList(c.AutoUpdateExcept), name)
 	}
@@ -98,12 +102,13 @@ func (u *ContainerUpdater) runSchedule(ctx context.Context, cfg *ConfigData) {
 	results := uc.GetResults()
 	var names []string
 	var skipped []BatchItem
+	me := u.selfName(ctx)
 	skip := func(name, why string) {
 		log.Printf("AutoUpdate: %s skipped: %s", name, why)
 		skipped = append(skipped, BatchItem{Name: name, State: itemSkipped, Note: why})
 	}
 	for _, name := range u.app.outdated() {
-		if !autoUpdateWants(cfg, name) {
+		if !autoUpdateWants(cfg, name, me) {
 			continue
 		}
 		u.mu.Lock()

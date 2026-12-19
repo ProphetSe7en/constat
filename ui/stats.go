@@ -203,6 +203,9 @@ type containerMeta struct {
 
 // StatsCollector streams Docker stats and maintains per-container live data, averages, and history
 type StatsCollector struct {
+	// resync asks for a look at the containers now instead of at the next
+	// tick, for example right after an update.
+	resync      chan struct{}
 	mu          sync.RWMutex
 	docker      *client.Client
 	averages    map[string]*ContainerAvg    // keyed by container name
@@ -228,6 +231,7 @@ type StatsCollector struct {
 // NewStatsCollector creates a new stats collector
 func NewStatsCollector(docker *client.Client, hostCPUs int, hostMemory uint64) *StatsCollector {
 	sc := &StatsCollector{
+		resync:      make(chan struct{}, 1),
 		docker:      docker,
 		averages:    make(map[string]*ContainerAvg),
 		history:     make(map[string]*statsRingBuffer),
@@ -278,6 +282,9 @@ func (sc *StatsCollector) Run(ctx context.Context) {
 			sc.processStreamResult(r)
 		case <-syncTicker.C:
 			sc.syncStreams(ctx)
+		case <-sc.resync:
+			sc.syncStreams(ctx)
+			sc.broadcastLatest()
 		case <-broadcastTicker.C:
 			sc.broadcastLatest()
 		case <-historyTicker.C:
@@ -287,6 +294,19 @@ func (sc *StatsCollector) Run(ctx context.Context) {
 		case <-memFileTicker.C:
 			sc.writeMemFile()
 		}
+	}
+}
+
+// Resync makes the collector look at the containers again now. States of
+// containers being updated are left out of the event feed, so the page
+// would otherwise show the state from before for up to ten seconds.
+func (sc *StatsCollector) Resync() {
+	if sc == nil {
+		return
+	}
+	select {
+	case sc.resync <- struct{}{}:
+	default:
 	}
 }
 

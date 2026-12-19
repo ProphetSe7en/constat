@@ -26,6 +26,9 @@ const (
 	itemWaiting  = "waiting"
 	itemUpdating = "updating"
 	itemSkipped  = "skipped"
+	// itemSelf: Constat itself, handed to the helper after the others. Its
+	// result comes in a message of its own after the restart.
+	itemSelf = "self"
 )
 
 // BatchItem is one container in a batch.
@@ -137,8 +140,18 @@ func (u *ContainerUpdater) StartBatch(ctx context.Context, names []string, sched
 	u.batch = b
 	u.mu.Unlock()
 	safeGo("container-updates", func() {
-		defer u.endBatch()
-		u.runBatch(ctx, b, scheduled)
+		self := u.runBatch(ctx, b, scheduled)
+		u.endBatch()
+		if self == "" {
+			return
+		}
+		// Last, because Constat stops while its container is replaced.
+		if err := u.claimForBatch(ctx, self); err != nil {
+			log.Printf("Update: %s (Constat itself) not started: %v", self, err)
+			return
+		}
+		defer u.release()
+		u.startSelf(ctx, self, scheduled)
 	})
 	return nil
 }
@@ -158,15 +171,29 @@ func (u *ContainerUpdater) updateOrder(ctx context.Context, names []string) []st
 		}
 	}
 	sort.SliceStable(names, func(i, j int) bool { return sharers[names[i]] < sharers[names[j]] })
+	// Constat itself goes last: it stops while its container is replaced.
+	if self := u.selfName(ctx); self != "" {
+		if i := slices.Index(names, self); i >= 0 {
+			names = append(slices.Delete(names, i, i+1), self)
+		}
+	}
 	return names
 }
 
-func (u *ContainerUpdater) runBatch(ctx context.Context, b *UpdateBatch, scheduled bool) {
+// runBatch updates the containers one by one. Constat's own container is
+// left for the caller; its name is returned.
+func (u *ContainerUpdater) runBatch(ctx context.Context, b *UpdateBatch, scheduled bool) (self string) {
 	var results []RecreateResult
+	me := u.selfName(ctx)
 	for i := range b.Items {
 		name := b.Items[i].Name
 		if u.batchStopping() {
 			u.setItem(i, itemSkipped, "")
+			continue
+		}
+		if name == me {
+			self = name
+			u.setItem(i, itemSelf, "Constat updates itself last and restarts. Its result comes in a message of its own.")
 			continue
 		}
 		if err := u.claimForBatch(ctx, name); err != nil {
@@ -196,6 +223,7 @@ func (u *ContainerUpdater) runBatch(ctx context.Context, b *UpdateBatch, schedul
 	if title, text, ok := batchMessage(results, scheduled); title != "" {
 		notifyUpdate(title, text, ok)
 	}
+	return self
 }
 
 func (u *ContainerUpdater) endBatch() {

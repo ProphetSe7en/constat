@@ -76,6 +76,10 @@ func TestAutoUpdateWants(t *testing.T) {
 	if autoUpdateWants(&c, "plex") || !autoUpdateWants(&c, "other") {
 		t.Error("except")
 	}
+	if autoUpdateWants(&ConfigData{AutoUpdateMode: "except"}, "constat", "constat") ||
+		!autoUpdateWants(&ConfigData{AutoUpdateSelf: "true"}, "constat", "constat") {
+		t.Error("Constat itself is updated only when that is ticked")
+	}
 	if autoUpdateWants(&ConfigData{}, "x") {
 		t.Error("nothing is chosen by default")
 	}

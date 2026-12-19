@@ -136,7 +136,7 @@ should_exclude() {
 # Right after an update only late starts and stops are left out: pass "health"
 # as the second argument to let a container that turns unhealthy through.
 being_updated() {
-    case "$1" in *-constat-old|*-constat-failed|constat-unraid-status) return 0 ;; esac
+    case "$1" in *-constat-old|*-constat-failed|*-constat-updater|constat-unraid-status) return 0 ;; esac
     [ -s "$QUIET_FILE" ] || return 1
     local n until state now
     now=$(date +%s)

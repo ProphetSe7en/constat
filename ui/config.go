@@ -64,6 +64,16 @@ type ConfigData struct {
 	AutoUpdateMode    string `json:"autoUpdateMode"`    // "only" or "except"
 	AutoUpdateOnly    string `json:"autoUpdateOnly"`    // container names, for mode "only"
 	AutoUpdateExcept  string `json:"autoUpdateExcept"`  // container names, for mode "except"
+	// AutoUpdateSelf lets the schedule update Constat itself, in either mode.
+	AutoUpdateSelf string `json:"autoUpdateSelf"` // "true" or "false"
+	// Parent watch: give containers that use another container's network
+	// their network back when that container restarts or is replaced.
+	ParentWatchEnabled       string `json:"parentWatchEnabled"`       // "true" or "false"
+	ParentWatchSkip          string `json:"parentWatchSkip"`          // comma-separated parents not to watch
+	ParentWatchHealthTimeout string `json:"parentWatchHealthTimeout"` // seconds to wait for a parent to be healthy
+	ParentWatchWait          string `json:"parentWatchWait"`          // seconds to wait for a parent without healthcheck
+	ParentWatchStartStopped  string `json:"parentWatchStartStopped"`  // "true": also start dependents that were stopped
+	ParentWatchFixOnStart    string `json:"parentWatchFixOnStart"`    // "true": repair what broke while Constat was not running
 	// Display
 	Timezone       string `json:"timezone"`
 	TimeFormat     string `json:"timeFormat"`     // "24h" or "12h"
@@ -381,6 +391,31 @@ func ReadConfig(path string) (*ConfigData, error) {
 	}
 	data.AutoUpdateOnly = values["AUTO_UPDATE_ONLY"]
 	data.AutoUpdateExcept = values["AUTO_UPDATE_EXCEPT"]
+	data.AutoUpdateSelf = values["AUTO_UPDATE_SELF"]
+	if data.AutoUpdateSelf != "true" {
+		data.AutoUpdateSelf = "false"
+	}
+	data.ParentWatchEnabled = values["PARENT_WATCH_ENABLED"]
+	if data.ParentWatchEnabled == "" {
+		data.ParentWatchEnabled = "false"
+	}
+	data.ParentWatchSkip = values["PARENT_WATCH_SKIP"]
+	data.ParentWatchHealthTimeout = values["PARENT_WATCH_HEALTH_TIMEOUT"]
+	if data.ParentWatchHealthTimeout == "" {
+		data.ParentWatchHealthTimeout = "300"
+	}
+	data.ParentWatchWait = values["PARENT_WATCH_WAIT"]
+	if data.ParentWatchWait == "" {
+		data.ParentWatchWait = "15"
+	}
+	data.ParentWatchStartStopped = values["PARENT_WATCH_START_STOPPED"]
+	if data.ParentWatchStartStopped == "" {
+		data.ParentWatchStartStopped = "false"
+	}
+	data.ParentWatchFixOnStart = values["PARENT_WATCH_FIX_ON_START"]
+	if data.ParentWatchFixOnStart == "" {
+		data.ParentWatchFixOnStart = "true"
+	}
 	data.Timezone = values["TIMEZONE"]
 	if data.Timezone == "" {
 		data.Timezone = os.Getenv("TZ")
@@ -487,6 +522,13 @@ func WriteConfig(path string, data *ConfigData) error {
 		"AUTO_UPDATE_MODE":        data.AutoUpdateMode,
 		"AUTO_UPDATE_ONLY":        data.AutoUpdateOnly,
 		"AUTO_UPDATE_EXCEPT":      data.AutoUpdateExcept,
+		"AUTO_UPDATE_SELF":        data.AutoUpdateSelf,
+		"PARENT_WATCH_ENABLED":        data.ParentWatchEnabled,
+		"PARENT_WATCH_SKIP":           data.ParentWatchSkip,
+		"PARENT_WATCH_HEALTH_TIMEOUT": data.ParentWatchHealthTimeout,
+		"PARENT_WATCH_WAIT":           data.ParentWatchWait,
+		"PARENT_WATCH_START_STOPPED":  data.ParentWatchStartStopped,
+		"PARENT_WATCH_FIX_ON_START":   data.ParentWatchFixOnStart,
 		"AUTHENTICATION":          data.Authentication,
 		"AUTHENTICATION_REQUIRED": data.AuthenticationRequired,
 		"TRUSTED_PROXIES":         data.TrustedProxies,

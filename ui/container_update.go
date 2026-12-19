@@ -35,13 +35,20 @@ const (
 	stepWaiting    RecreateStep = "waiting"
 	stepRecovering RecreateStep = "recovering"
 	stepDone       RecreateStep = "done"
+	stepRepairing  RecreateStep = "repairing"
 )
+
+// repairWait is how long a network repair waits for an update to finish.
+const repairWait = 30 * time.Minute
 
 // UpdateJob is the update that is running, or the last one that ran.
 type UpdateJob struct {
 	Name string `json:"name"`
 	// Batch is true when it is one of several that were asked for at once.
 	Batch bool `json:"batch,omitempty"`
+	// Repair is true when the parent watch is giving the containers that
+	// use Name's network their network back. Name itself is not touched.
+	Repair bool `json:"repair,omitempty"`
 	// Container is the one being worked on: Name itself, or one that
 	// shares its network.
 	Container  string          `json:"container"`
@@ -263,6 +270,13 @@ func (u *ContainerUpdater) Start(ctx context.Context, name string) error {
 	if err := u.claim(name, StepPull); err != nil {
 		return err
 	}
+	if u.isSelf(ctx, name) {
+		safeGo("self-update", func() {
+			defer u.release()
+			u.startSelf(ctx, name, false)
+		})
+		return nil
+	}
 	safeGo("container-update", func() {
 		defer u.release()
 		u.report(u.update(ctx, name))
@@ -303,6 +317,9 @@ func (u *ContainerUpdater) update(ctx context.Context, name string) RecreateResu
 func (u *ContainerUpdater) claim(name string, step RecreateStep) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	if u.active && u.job.Repair {
+		return fmt.Errorf("Constat is giving the containers that use the network of %s their network back. Try again in a moment", u.job.Name)
+	}
 	if u.active {
 		return fmt.Errorf("%s is being updated. Try again when it is done", u.job.Name)
 	}
@@ -312,6 +329,44 @@ func (u *ContainerUpdater) claim(name string, step RecreateStep) error {
 	u.active = true
 	u.job = &UpdateJob{Name: name, Container: name, Step: step, StartedAt: time.Now().UTC()}
 	return nil
+}
+
+// runRepair runs a network repair for a parent's dependents as the one job
+// on containers, as soon as no update runs, and holds sequences and auto
+// restart off the containers it touches the same way.
+func (u *ContainerUpdater) runRepair(ctx context.Context, parent string, waiting func(), fn func(ctx context.Context)) error {
+	told := false
+	for deadline := time.Now().Add(repairWait); ; {
+		err := u.claim(parent, stepRepairing)
+		if err == nil {
+			break
+		}
+		if !told && waiting != nil {
+			waiting()
+			told = true
+		}
+		if time.Now().After(deadline) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+	}
+	u.mu.Lock()
+	u.job.Repair = true
+	u.mu.Unlock()
+	defer u.release()
+	fn(ctx)
+	return nil
+}
+
+// repairing reports whether the job that runs is a network repair.
+func (u *ContainerUpdater) repairing() bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.active && u.job != nil && u.job.Repair
 }
 
 func (u *ContainerUpdater) release() {
@@ -335,6 +390,11 @@ func (u *ContainerUpdater) release() {
 		u.app.sequences.ReleaseHold()
 	}
 	u.catchUp(touched)
+	if len(touched) > 0 && u.app.stats != nil {
+		u.app.stats.Resync()
+		// Starts right after the swap may still be under way.
+		time.AfterFunc(3*time.Second, u.app.stats.Resync)
+	}
 }
 
 // catchUp hands containers that turned unhealthy during the update to
@@ -452,6 +512,8 @@ type UpdatePreview struct {
 	CNAF bool `json:"cnaf"`
 	// Problem says why the container cannot be updated, or "".
 	Problem string `json:"problem,omitempty"`
+	// Self: it is Constat's own container, updated by a helper container.
+	Self bool `json:"self,omitempty"`
 }
 
 func (u *ContainerUpdater) Preview(ctx context.Context, name string) (UpdatePreview, error) {
@@ -471,6 +533,13 @@ func (u *ContainerUpdater) Preview(ctx context.Context, name string) (UpdatePrev
 	}
 	sort.Strings(p.Dependents)
 	p.CNAF = len(ids) > 0 && u.cnafLooksAfter(ctx, name)
+	if u.isSelf(ctx, name) {
+		p.Self = true
+		if err := u.selfProblem(ctx, info); err != nil {
+			p.Problem = err.Error()
+		}
+		return p, nil
+	}
 	err = u.findSelf(ctx)
 	if err == nil {
 		_, _, err = u.rec.inspectAll(ctx, RecreateRequest{Name: name, Pull: true, LeaveDependents: p.CNAF}, true)
@@ -696,7 +765,9 @@ func truncate(s string, n int) string {
 
 // isSwapName reports whether a name is one Constat gives a container that
 // only exists while an update lasts.
-func isSwapName(name string) bool { return realName(name) != name || name == unraidHelper }
+func isSwapName(name string) bool {
+	return realName(name) != name || name == unraidHelper || isSelfHelper(name)
+}
 
 func realName(name string) string {
 	return strings.TrimSuffix(strings.TrimSuffix(name, backupSuffix), failedSuffix)

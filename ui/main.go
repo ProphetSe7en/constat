@@ -30,6 +30,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == unraidHelperArg {
 		os.Exit(unraidHelperMain(os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == selfHelperArg {
+		os.Exit(selfHelperMain(os.Args[2:]))
+	}
 	port := "7890"
 
 	restartLabel := os.Getenv("RESTART_LABEL")
@@ -113,10 +116,12 @@ func main() {
 	app.unraid = isUnraid(info)
 	app.updater = NewContainerUpdater(app, cli)
 	app.updater.Recover(ctx)
+	app.parentWatch = NewParentWatch(app, app.updater)
 	go restartMgr.Run(ctx)
 
 	// Start Docker event watcher
 	go app.WatchEvents(ctx)
+	go app.parentWatch.Run(ctx)
 
 	// Stats-history cleanup: phantom containers (transient one-shots with
 	// auto-generated names like `admiring_hofstadter`, left behind when
@@ -161,6 +166,7 @@ func main() {
 	// Start update checker
 	updateChecker := NewUpdateChecker(cli, registryStore)
 	app.updateChecker = updateChecker
+	app.updater.ResumeSelfUpdate(ctx)
 	go updateChecker.Run(ctx)
 	go app.updater.RunSchedule(ctx)
 
@@ -200,6 +206,10 @@ func main() {
 
 	// Network topology
 	mux.HandleFunc("GET /api/networks", app.handleNetworks)
+	mux.HandleFunc("GET /api/ports", app.handlePorts)
+	mux.HandleFunc("GET /api/parent-watch", app.handleParentWatch)
+	mux.HandleFunc("POST /api/parent-watch/{name}/repair", app.handleParentRepair)
+	mux.HandleFunc("GET /api/parent-watch/log", app.handleParentLog)
 
 	// Restart override route
 	mux.HandleFunc("POST /api/restart-override/{name}", app.handleRestartOverride)
@@ -496,6 +506,9 @@ type App struct {
 	// closes the race.
 	configMu sync.Mutex
 	updater  *ContainerUpdater
+	// parentWatch gives containers that use another one's network their
+	// network back.
+	parentWatch *ParentWatch
 	unraid   bool // the Docker host runs Unraid
 	// imageWork is held by whatever pulls or deletes images, so cleanup
 	// never removes an image an update is about to use.
