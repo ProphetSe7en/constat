@@ -122,6 +122,8 @@ func main() {
 	// Start Docker event watcher
 	go app.WatchEvents(ctx)
 	go app.parentWatch.Run(ctx)
+	app.cpuWatch = NewCPUWatch(app)
+	go app.cpuWatch.Run(ctx)
 
 	// Stats-history cleanup: phantom containers (transient one-shots with
 	// auto-generated names like `admiring_hofstadter`, left behind when
@@ -206,6 +208,7 @@ func main() {
 
 	// Network topology
 	mux.HandleFunc("GET /api/networks", app.handleNetworks)
+	mux.HandleFunc("GET /api/cpu-watch", app.handleCPUWatch)
 	mux.HandleFunc("GET /api/ports", app.handlePorts)
 	mux.HandleFunc("GET /api/parent-watch", app.handleParentWatch)
 	mux.HandleFunc("POST /api/parent-watch/{name}/repair", app.handleParentRepair)
@@ -509,6 +512,7 @@ type App struct {
 	// parentWatch gives containers that use another one's network their
 	// network back.
 	parentWatch *ParentWatch
+	cpuWatch    *CPUWatch
 	unraid   bool // the Docker host runs Unraid
 	// imageWork is held by whatever pulls or deletes images, so cleanup
 	// never removes an image an update is about to use.

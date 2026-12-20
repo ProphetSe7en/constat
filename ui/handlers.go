@@ -1266,6 +1266,17 @@ func (app *App) handleUpdateConfig(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if config.CPUPaused != "" && config.CPUPaused != "true" && config.CPUPaused != "false" {
+		writeError(w, 400, "cpuPaused must be true or false")
+		return
+	}
+	for _, e := range config.CPUWatch {
+		if msg := e.problem(); msg != "" {
+			writeError(w, 400, "CPU watch: "+msg)
+			return
+		}
+	}
+
 	// ==== Authentication settings validation =============================
 	// Must pass before we write the file — bad values would lock the admin
 	// out on the next middleware call if we persisted them.
@@ -2221,7 +2232,7 @@ func (app *App) handleNetworks(w http.ResponseWriter, r *http.Request) {
 		if meta.driver == "macvlan" || meta.driver == "ipvlan" {
 			netType = "macvlan"
 		}
-		sort.Slice(containers, func(i, j int) bool { return containers[i].Name < containers[j].Name })
+		sortNetContainers(containers)
 		groups = append(groups, NetworkGroup{
 			Name:       netName,
 			Driver:     meta.driver,
@@ -2231,7 +2242,26 @@ func (app *App) handleNetworks(w http.ResponseWriter, r *http.Request) {
 			Containers: containers,
 		})
 	}
-	sort.Slice(groups, func(i, j int) bool { return groups[i].Name < groups[j].Name })
+	// Networks someone made that no container uses (yet), so they are not
+	// missing from the picture.
+	for netName, meta := range networkMeta {
+		if _, used := networkContainers[netName]; used || netName == "bridge" || netName == "host" || netName == "none" {
+			continue
+		}
+		netType := "custom"
+		if meta.driver == "macvlan" || meta.driver == "ipvlan" {
+			netType = "macvlan"
+		}
+		groups = append(groups, NetworkGroup{
+			Name:       netName,
+			Driver:     meta.driver,
+			Subnet:     meta.subnet,
+			Gateway:    meta.gateway,
+			Type:       netType,
+			Containers: []NetworkContainer{},
+		})
+	}
+	sort.Slice(groups, func(i, j int) bool { return strings.ToLower(groups[i].Name) < strings.ToLower(groups[j].Name) })
 
 	// Shared namespace groups (group by parent)
 	parentGroups := make(map[string][]NetworkContainer)
@@ -2239,7 +2269,7 @@ func (app *App) handleNetworks(w http.ResponseWriter, r *http.Request) {
 		parentGroups[sc.SharedVia] = append(parentGroups[sc.SharedVia], sc)
 	}
 	for parent, containers := range parentGroups {
-		sort.Slice(containers, func(i, j int) bool { return containers[i].Name < containers[j].Name })
+		sortNetContainers(containers)
 		// Find the parent container and add it as first entry
 		var withParent []NetworkContainer
 		for _, netContainers := range networkContainers {
@@ -2266,7 +2296,7 @@ func (app *App) handleNetworks(w http.ResponseWriter, r *http.Request) {
 
 	// Host network
 	if containers, ok := networkContainers["host"]; ok {
-		sort.Slice(containers, func(i, j int) bool { return containers[i].Name < containers[j].Name })
+		sortNetContainers(containers)
 		groups = append(groups, NetworkGroup{
 			Name:       "host",
 			Driver:     "host",
@@ -2278,7 +2308,7 @@ func (app *App) handleNetworks(w http.ResponseWriter, r *http.Request) {
 	// Default bridge last
 	if containers, ok := networkContainers["bridge"]; ok {
 		meta := networkMeta["bridge"]
-		sort.Slice(containers, func(i, j int) bool { return containers[i].Name < containers[j].Name })
+		sortNetContainers(containers)
 		groups = append(groups, NetworkGroup{
 			Name:       "bridge",
 			Driver:     meta.driver,
@@ -2290,6 +2320,18 @@ func (app *App) handleNetworks(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, NetworkTopology{Networks: groups})
+}
+
+// sortNetContainers sorts by name the way people read a list: "CNAF" next
+// to "clonarr", not before every lower-case name.
+func sortNetContainers(cs []NetworkContainer) {
+	sort.SliceStable(cs, func(i, j int) bool {
+		a, b := strings.ToLower(cs[i].Name), strings.ToLower(cs[j].Name)
+		if a != b {
+			return a < b
+		}
+		return cs[i].Name < cs[j].Name
+	})
 }
 
 // --- Sequence Handlers ---

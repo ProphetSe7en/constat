@@ -41,6 +41,9 @@ type ConfigData struct {
 	MemoryPollInterval    string             `json:"memoryPollInterval"`
 	MemoryDefaultDuration string             `json:"memoryDefaultDuration"`
 	MemoryWatch           []MemoryWatchEntry `json:"memoryWatch"`
+	// CPU watch (Go engine, cpu_watch.go)
+	CPUPaused string          `json:"cpuPaused"`
+	CPUWatch  []CPUWatchEntry `json:"cpuWatch"`
 	// Scheduled cleanup
 	ImageCleanupEnabled  string `json:"imageCleanupEnabled"`  // "true" or "false"
 	ImageCleanupTime     string `json:"imageCleanupTime"`     // "HH:MM"
@@ -109,6 +112,20 @@ type MemoryWatchEntry struct {
 	// or "total" (as docker stats shows, with active cache and kernel
 	// memory). Empty means "total": rules made before the choice existed.
 	Metric string `json:"metric,omitempty"`
+}
+
+// CPUWatchEntry is one entry in the CPU_WATCH array:
+// "name:cores:action[:window[:maxRestarts[:period]]]".
+type CPUWatchEntry struct {
+	Name   string `json:"name"`
+	Cores  string `json:"cores"`  // e.g. 0.9, 2, 6 (one core = 100 % in docker stats)
+	Action string `json:"action"` // warn, restart or warn-restart
+	// Window is how many minutes the average is taken over (default 15).
+	Window string `json:"window,omitempty"`
+	// MaxRestarts stops the container instead once it has been restarted
+	// this many times within Period (empty or 0 = no limit).
+	MaxRestarts string `json:"maxRestarts,omitempty"`
+	Period      string `json:"period,omitempty"` // e.g. 24h (default 24h)
 }
 
 // keyToField maps bash variable names to ConfigData JSON field names
@@ -220,6 +237,7 @@ func ReadConfig(path string) (*ConfigData, error) {
 
 	scanner := bufio.NewScanner(f)
 	inMemoryWatch := false
+	inCPUWatch := false
 
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -235,6 +253,25 @@ func ReadConfig(path string) (*ConfigData, error) {
 					data.MemoryWatch = parseMemoryWatchEntries(inner)
 				}
 				inMemoryWatch = false
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "CPU_WATCH=(") {
+			inCPUWatch = !strings.HasSuffix(line, ")")
+			if !inCPUWatch {
+				for _, part := range strings.Fields(line[len("CPU_WATCH=(") : len(line)-1]) {
+					if e := parseCPUWatchEntry(part); e != nil {
+						data.CPUWatch = append(data.CPUWatch, *e)
+					}
+				}
+			}
+			continue
+		}
+		if inCPUWatch {
+			if line == ")" {
+				inCPUWatch = false
+			} else if e := parseCPUWatchEntry(line); e != nil {
+				data.CPUWatch = append(data.CPUWatch, *e)
 			}
 			continue
 		}
@@ -310,6 +347,10 @@ func ReadConfig(path string) (*ConfigData, error) {
 		data.MemoryPaused = values["MEMORY_ENABLED"] // migration from old key
 	}
 	data.MemoryPollInterval = values["MEMORY_POLL_INTERVAL"]
+	data.CPUPaused = values["CPU_PAUSED"]
+	if data.CPUPaused == "" {
+		data.CPUPaused = "false"
+	}
 	data.MemoryDefaultDuration = values["MEMORY_DEFAULT_DURATION"]
 	data.ColorStarted = values["COLOR_STARTED"]
 	data.ColorStopped = values["COLOR_STOPPED"]
@@ -458,6 +499,9 @@ func ReadConfig(path string) (*ConfigData, error) {
 	if data.MemoryWatch == nil {
 		data.MemoryWatch = []MemoryWatchEntry{}
 	}
+	if data.CPUWatch == nil {
+		data.CPUWatch = []CPUWatchEntry{}
+	}
 
 	return data, nil
 }
@@ -489,6 +533,7 @@ func WriteConfig(path string, data *ConfigData) error {
 		"MAX_RESTARTS":            data.MaxRestarts,
 		"MEMORY_PAUSED":          data.MemoryPaused,
 		"MEMORY_POLL_INTERVAL":    data.MemoryPollInterval,
+		"CPU_PAUSED":              data.CPUPaused,
 		"MEMORY_DEFAULT_DURATION": data.MemoryDefaultDuration,
 		"COLOR_STARTED":           data.ColorStarted,
 		"COLOR_STOPPED":           data.ColorStopped,
@@ -556,6 +601,8 @@ func WriteConfig(path string, data *ConfigData) error {
 	var output []string
 	inMemoryWatch := false
 	memoryWatchWritten := false
+	inCPUWatch := false
+	cpuWatchWritten := false
 
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
@@ -578,6 +625,18 @@ func WriteConfig(path string, data *ConfigData) error {
 			}
 			continue // skip old array content
 		}
+		if strings.HasPrefix(trimmed, "CPU_WATCH=(") {
+			output = append(output, buildCPUWatchBlock(data.CPUWatch)...)
+			cpuWatchWritten = true
+			inCPUWatch = !strings.HasSuffix(trimmed, ")")
+			continue
+		}
+		if inCPUWatch {
+			if trimmed == ")" {
+				inCPUWatch = false
+			}
+			continue
+		}
 
 		// Replace KEY="VALUE" lines
 		m := kvPattern.FindStringSubmatch(trimmed)
@@ -596,6 +655,11 @@ func WriteConfig(path string, data *ConfigData) error {
 	if !memoryWatchWritten {
 		output = append(output, "")
 		output = append(output, buildMemoryWatchBlock(data.MemoryWatch)...)
+	}
+
+	if !cpuWatchWritten && len(data.CPUWatch) > 0 {
+		output = append(output, "")
+		output = append(output, buildCPUWatchBlock(data.CPUWatch)...)
 	}
 
 	// Config migration: append any new KEY="VALUE" fields not yet in the file
@@ -659,6 +723,43 @@ func buildMemoryWatchBlock(entries []MemoryWatchEntry) []string {
 	}
 	lines = append(lines, ")")
 	return lines
+}
+
+// buildCPUWatchBlock creates the CPU_WATCH=(...) lines. Trailing empty
+// fields are left off.
+func buildCPUWatchBlock(entries []CPUWatchEntry) []string {
+	if len(entries) == 0 {
+		return []string{"CPU_WATCH=()"}
+	}
+	lines := []string{"CPU_WATCH=("}
+	for _, e := range entries {
+		f := []string{e.Name, e.Cores, e.Action, e.Window, e.MaxRestarts, e.Period}
+		n := len(f)
+		for n > 3 && f[n-1] == "" {
+			n--
+		}
+		for i := range f[:n] {
+			f[i] = shellSanitizer.Replace(f[i])
+		}
+		lines = append(lines, fmt.Sprintf(`    "%s"`, strings.Join(f[:n], ":")))
+	}
+	return append(lines, ")")
+}
+
+// parseCPUWatchEntry parses one "name:cores:action[:window[:maxRestarts[:period]]]".
+func parseCPUWatchEntry(raw string) *CPUWatchEntry {
+	s := strings.Trim(strings.TrimSpace(raw), `"`)
+	if s == "" || strings.HasPrefix(s, "#") {
+		return nil
+	}
+	p := strings.SplitN(s, ":", 6)
+	if len(p) < 3 {
+		return nil
+	}
+	for len(p) < 6 {
+		p = append(p, "")
+	}
+	return &CPUWatchEntry{Name: p[0], Cores: p[1], Action: p[2], Window: p[3], MaxRestarts: p[4], Period: p[5]}
 }
 
 // parseMemoryWatchEntries parses entries from a single-line MEMORY_WATCH=(...)

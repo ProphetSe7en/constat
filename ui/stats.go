@@ -821,6 +821,19 @@ func (sc *StatsCollector) GetLatest(name string) (*ContainerLive, bool) {
 	return &snapshot, true
 }
 
+// RunningCPU returns the latest CPU figure (docker stats scale) of a
+// container that is running now, for CPU watch.
+func (sc *StatsCollector) RunningCPU(name string) (float64, bool) {
+	sc.mu.RLock()
+	defer sc.mu.RUnlock()
+	m, ok := sc.meta[name]
+	live, has := sc.latest[name]
+	if !ok || !has || m.State != "running" {
+		return 0, false
+	}
+	return live.CPU, true
+}
+
 // GetAverage returns the average stats for a container (by name)
 func (sc *StatsCollector) GetAverage(name string) (avgCPU float64, avgMemory uint64, ok bool) {
 	sc.mu.RLock()

@@ -109,6 +109,32 @@ MEMORY_DEFAULT_DURATION="300"
 #   )
 MEMORY_WATCH=()
 
+#=== CPU WATCH ===============================================================#
+# Pause all CPU rules (rules still visible but won't trigger actions)
+CPU_PAUSED="false"
+
+# Per-container watch list: "name:cores:action[:window[:maxRestarts[:period]]]"
+#   name        - container name (must match docker ps)
+#   cores       - threshold in CPU cores: 1 core = 100% in docker stats
+#                 (0.9 catches a process stuck on one core, 6 a container
+#                 that takes over the server)
+#   action      - "warn" (alert only), "restart" (restart + alert) or
+#                 "warn-restart" (alert first, restart if it is still high
+#                 after another window)
+#   window      - minutes the average is taken over (default 15), so short
+#                 bursts do not count
+#   maxRestarts - optional: stop the container after this many restarts
+#                 within the period (0 = no limit)
+#   period      - time window for maxRestarts (e.g. 24h, 12h; default 24h)
+#
+# Examples:
+#   CPU_WATCH=(
+#       "sonarr:0.9:warn-restart:15"
+#       "plex:6:warn:10"
+#       "scanner:1:restart:15:3:24h"   # restart, stop after 3x in 24h
+#   )
+CPU_WATCH=()
+
 #=== IMAGE CLEANUP ===========================================================#
 # Automatically remove dangling (orphan) and optionally unused Docker images
 # on a daily schedule. Helps reclaim disk space without manual intervention.

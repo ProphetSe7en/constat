@@ -391,33 +391,73 @@
   .pw-l-ok { color: #3fb950; } .pw-l-warn { color: #d29922; } .pw-l-error { color: #f85149; }
   .pw-lost-badge { font-size: 10px; padding: 1px 6px; border-radius: 10px; border: 1px solid rgba(248,81,73,.5); color: #f85149; cursor: pointer; white-space: nowrap; }
   .tab-desc { font-size: 13px; color: #8b949e; margin: 8px 0 12px; padding-left: 16px; }
-  .net-lane { margin-bottom: 12px; border: 1px solid #21262d; border-radius: 8px; overflow: hidden; }
-  .net-lane-header { padding: 10px 16px; display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 600; }
-  .net-lane-header .net-lane-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
-  .net-lane-header .net-lane-count { color: #8b949e; font-weight: 400; font-size: 12px; }
-  .net-lane-header .net-lane-subnet { color: #8b949e; font-weight: 400; font-size: 11px; font-family: 'SFMono-Regular', Consolas, monospace; }
-  .net-lane-body { padding: 12px 16px; display: grid; gap: 6px 8px; background: #0d1117; }
-  .lane-custom .net-lane-header { background: #0d1f3c; }
-  .lane-custom .net-lane-dot { background: #58a6ff; }
-  .lane-bridge .net-lane-header { background: #1c1c1c; }
-  .lane-bridge .net-lane-dot { background: #636e7b; }
-  .lane-macvlan .net-lane-header { background: #1c1226; }
-  .lane-macvlan .net-lane-dot { background: #bc8cff; }
-  .lane-shared .net-lane-header { background: #2a1a00; }
-  .lane-shared .net-lane-dot { background: #d29922; }
-  .lane-host .net-lane-header { background: #3d1117; }
-  .lane-host .net-lane-dot { background: #f85149; }
-  .net-node { padding: 8px 14px; border-radius: 6px; background: #161b22; border: 1px solid #30363d; font-size: 12px; display: flex; align-items: center; gap: 7px; cursor: pointer; transition: border-color 0.15s; white-space: nowrap; }
-  .net-node:hover { border-color: #58a6ff; }
-  .net-node.expanded { border-color: #58a6ff; background: #1c2333; }
-  .net-node .node-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
-  .net-node .node-dot.running { background: #3fb950; }
-  .net-node .node-dot.stopped { background: #f85149; }
-  .net-node .node-dot.unhealthy { background: #d29922; }
-  .net-node .node-name { font-weight: 500; }
-  .net-node .node-port { color: #8b949e; font-size: 10px; font-family: 'SFMono-Regular', Consolas, monospace; }
-  .net-node .node-shared { color: #d29922; font-size: 10px; }
-  .net-node .node-parent-tag { color: #d29922; font-size: 9px; font-weight: 600; }
+  .cpu-intro { font-size: 13px; color: #c9d1d9; margin-bottom: 10px; line-height: 1.5; }
+  .cpu-rules { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; }
+  .cpu-empty { font-size: 12px; color: #6e7681; }
+  .cpu-rule { background: #161b22; border: 1px solid #21262d; border-radius: 8px; padding: 10px 14px; }
+  .cpu-rule.paused { opacity: .55; }
+  .cpu-rule-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .cpu-rule-name { font-size: 13px; font-weight: 600; color: #e1e4e8; }
+  .cpu-rule-now { font-size: 12px; color: #8b949e; }
+  .cpu-rule-btns { margin-left: auto; display: flex; gap: 4px; }
+  .cpu-rule-what { font-size: 12px; color: #c9d1d9; margin-top: 4px; }
+  .cpu-rule-meter { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+  .cpu-rule-meter .mwatch-bar { flex: 1; margin-top: 0; max-width: 420px; }
+  .cpu-rule-avg { font-size: 11px; color: #8b949e; white-space: nowrap; }
+  .cpu-rule-state { font-size: 12px; color: #8b949e; margin-top: 4px; }
+  .cpu-rule-state.on { color: #d29922; }
+  .cpu-rule-state.bad { color: #f85149; }
+  .cpu-form-title { font-size: 12px; font-weight: 600; color: #e1e4e8; margin-bottom: 8px; }
+  .cpu-form-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+  .cpu-form-row label { display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
+  .cpu-form-row label span { font-size: 10px; color: #8b949e; text-transform: uppercase; letter-spacing: .03em; }
+  .cpu-form-row input, .cpu-form-row select { background: #0d1117; border: 1px solid #30363d; border-radius: 4px; color: #e1e4e8; padding: 4px 6px; font: inherit; font-size: 12px; }
+  .cpu-form-hint { font-size: 12px; color: #8b949e; margin-top: 8px; }
+  .cpu-form-error { font-size: 12px; color: #f85149; margin-top: 6px; }
+  .cpu-form-btns { display: flex; gap: 6px; margin-top: 10px; }
+  .cpu-detail-rule { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; font-size: 12px; color: #c9d1d9; padding: 3px 0; }
+  .cpu-detail-rule .cpu-rule-state { margin-top: 0; }
+  .topo-bar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 6px 16px 12px; }
+  .topo-search { flex: 0 1 260px; background: #0d1117; border: 1px solid #30363d; border-radius: 6px; color: #e1e4e8; padding: 6px 10px; font: inherit; font-size: 13px; }
+  .topo-search:focus { outline: none; border-color: #58a6ff; }
+  .topo-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: #c9d1d9; cursor: pointer; }
+  .topo-jump { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+  .topo-jump button { font: inherit; font-size: 12px; color: #8b949e; background: none; border: 1px solid #30363d; border-radius: 12px; padding: 2px 10px; cursor: pointer; }
+  .topo-jump button:hover { color: #e1e4e8; border-color: #484f58; }
+  .topo-card { border: 1px solid #21262d; border-radius: 8px; margin: 0 16px 14px; scroll-margin-top: 12px; }
+  .topo-head { display: flex; align-items: baseline; gap: 10px; padding: 10px 14px; border-bottom: 1px solid #21262d; flex-wrap: wrap; }
+  .topo-dot { width: 8px; height: 8px; border-radius: 50%; align-self: center; background: #58a6ff; flex-shrink: 0; }
+  .topo-dot.topo-bridge { background: #636e7b; } .topo-dot.topo-host { background: #a371f7; } .topo-dot.topo-macvlan { background: #39d2c0; } .topo-dot.topo-shared { background: #d29922; }
+  .topo-name { font-weight: 600; color: #e1e4e8; font-size: 14px; }
+  .topo-subnet { font-family: 'SFMono-Regular', Consolas, monospace; font-size: 12px; color: #8b949e; }
+  .topo-kind { font-size: 11px; color: #8b949e; border: 1px solid #30363d; border-radius: 10px; padding: 0 7px; }
+  .topo-count { font-size: 12px; color: #8b949e; margin-left: auto; }
+  .topo-body { padding: 12px 14px; }
+  .topo-sub { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: #6e7681; margin: 2px 0 8px; }
+  .topo-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .topo-chip { display: inline-flex; align-items: center; gap: 7px; background: #161b22; border: 1px solid #21262d; border-radius: 6px; padding: 4px 10px; font: inherit; font-size: 13px; color: #c9d1d9; cursor: pointer; white-space: nowrap; max-width: 100%; }
+  .topo-chip:hover { border-color: #484f58; }
+  .topo-chip.expanded { border-color: #58a6ff; background: #1c2333; }
+  .topo-cdot { width: 7px; height: 7px; border-radius: 50%; background: #3fb950; flex-shrink: 0; }
+  .topo-chip.unhealthy .topo-cdot { background: #d29922; }
+  .topo-chip.stopped { color: #6e7681; background: transparent; border-style: dashed; }
+  .topo-chip.stopped .topo-cdot { background: #484f58; }
+  .topo-ip { display: none; font-family: 'SFMono-Regular', Consolas, monospace; font-size: 11px; color: #6e7681; }
+  .topo-ips .topo-ip { display: inline; }
+  .topo-dim .topo-chip:not(.hit) { opacity: .3; }
+  .topo-chip.hit { border-color: #58a6ff; box-shadow: 0 0 0 1px #58a6ff; opacity: 1; }
+  .topo-vrow { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; align-items: flex-start; }
+  .topo-vgroup { border: 1px solid #21262d; border-radius: 8px; padding: 8px 10px; background: #0f141b; max-width: 100%; }
+  .topo-vparent { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .topo-vtag { font-size: 11px; color: #d29922; border: 1px solid rgba(210,153,34,.45); border-radius: 9px; padding: 0 7px; white-space: nowrap; }
+  .topo-deps { margin: 6px 0 0 14px; padding-left: 12px; border-left: 1px solid #30363d; display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
+  .topo-deps .topo-chip { position: relative; }
+  .topo-deps .topo-chip::before { content: ""; position: absolute; left: -13px; top: 50%; width: 12px; border-top: 1px solid #30363d; }
+  .topo-stopped { margin-top: 12px; }
+  .topo-hidden { font-size: 12px; color: #6e7681; margin-top: 10px; }
+  .topo-empty { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 16px 20px; font-size: 12px; color: #8b949e; }
+  .topo-empty-net { display: inline-flex; gap: 6px; align-items: baseline; border: 1px dashed #30363d; border-radius: 6px; padding: 3px 10px; color: #c9d1d9; }
+  .topo-body .net-node-detail { margin-top: 12px; border-top: 1px solid #30363d; border-radius: 6px; }
   .net-node-detail { background: #161b22; border: 1px solid #30363d; border-top: none; border-radius: 0 0 6px 6px; padding: 12px 16px; font-size: 11px; }
   .net-detail-grid { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; }
   .net-detail-key { color: #8b949e; white-space: nowrap; }
@@ -488,6 +528,8 @@
   .event-badge-notify { background: #2a1f00; color: #d29922; border: 1px solid #4b3a12; }
   .event-badge-warn { background: #2a1f00; color: #d29922; border: 1px solid #4b3a12; }
   .event-badge-mem-restart { background: #3d1117; color: #f85149; border: 1px solid #5a1e24; }
+  .event-badge-cpu-restart { background: #3d1117; color: #f85149; border: 1px solid #5a1e24; }
+  .event-badge-cpu-warn { background: #2a1f00; color: #d29922; border: 1px solid #4b3a12; }
   .event-badge-mem-warn { background: #2a1f00; color: #d29922; border: 1px solid #4b3a12; }
   .event-badge-restart { background: #3d1117; color: #f85149; border: 1px solid #5a1e24; }
   .event-badge-blocked { background: #3d1117; color: #f85149; border: 1px solid #5a1e24; }
@@ -2003,7 +2045,7 @@
                   <template x-if="c.state === 'running'">
                     <div class="sparkline-wrap">
                       <div>
-                        <div class="metric" x-text="c.cpu.toFixed(1) + '%'"></div>
+                        <div class="metric" x-text="c.cpu.toFixed(1) + '%'" :title="cpuCellTitle(c)"></div>
                         <div class="metric-avg" x-show="c.avgCpu > 0" x-text="'avg ' + c.avgCpu.toFixed(1) + '%'"></div>
                       </div>
                       <span class="sparkline sparkline-clickable" x-show="c.recentStats && c.recentStats.length > 1" @click.stop="expandToChart(c.id, 'cpu')">
@@ -2408,6 +2450,25 @@
                               <button class="mwatch-btn" @click.stop="mwatchAdding = false">Cancel</button>
                             </div>
                           </div>
+                        </div>
+                      </div>
+                    </template>
+
+                    <!-- CPU Watch -->
+                    <template x-if="c.state === 'running' && config && config.cpuWatch">
+                      <div class="mwatch-section cpu-detail">
+                        <h3 style="font-size:12px;font-weight:600;color:#8b949e;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:4px">CPU Watch</h3>
+                        <template x-for="idx in cpuRulesFor(c.name)" :key="idx + '|' + (config.cpuWatch[idx] || {}).cores">
+                          <div class="cpu-detail-rule">
+                            <span x-text="cpuRuleText(config.cpuWatch[idx])"></span>
+                            <span class="cpu-rule-avg" x-show="cpuStat(idx) && cpuStat(idx).running" x-text="cpuAvgText(idx)"></span>
+                            <span class="cpu-rule-state" :class="cpuStateClass(idx)" x-show="cpuStateText(idx)" x-text="cpuStateText(idx)"></span>
+                          </div>
+                        </template>
+                        <div style="font-size:12px;color:#484f58" x-show="cpuRulesFor(c.name).length === 0" x-text="'No CPU watch. It uses ' + cpuCoresText(c.cpu / 100) + ' now.'"></div>
+                        <div style="display:flex;gap:8px;margin-top:8px">
+                          <button class="mwatch-btn" @click.stop="cpuOpenTools(c.name, false)">+ Add rule</button>
+                          <button class="mwatch-btn" x-show="cpuRulesFor(c.name).length" @click.stop="cpuOpenTools(c.name, true)">Edit in Tools</button>
                         </div>
                       </div>
                     </template>
@@ -2979,6 +3040,90 @@
           </div>
           <button class="add-entry-btn" @click="config.memoryWatch.push({name:'', limit:'', action:'warn', duration:'', maxTriggers:'', maxWindow:'', metric:'process'}); configDirty = true; $nextTick(() => startEditMemoryWatch(config.memoryWatch.length - 1))" style="margin-top:8px">+ Add rule</button>
           </div>
+        </div>
+      </div>
+
+      <!-- CPU Watch -->
+      <div class="config-section" id="tools-cpu">
+        <div class="config-section-header" @click="toolsSections.cpu = !toolsSections.cpu">
+          CPU Watch
+          <span x-show="config.cpuWatch.length > 0" style="font-size:11px;font-weight:400;color:#8b949e;margin-left:8px" x-text="config.cpuWatch.length + ' rule' + (config.cpuWatch.length !== 1 ? 's' : '')"></span>
+          <span class="arrow" x-text="toolsSections.cpu ? '&#9660;' : '&#9654;'"></span>
+        </div>
+        <div class="config-section-body" x-show="toolsSections.cpu" x-transition>
+          <div class="cpu-intro">
+            Warn about, or restart, a container whose CPU use stays high. The limit is in cores: one core is 100% in the CPU column.
+            What counts is the average over the window, so short bursts do not. <strong>Warn then restart</strong> warns first and restarts if it is still high after another window.
+            For a process stuck in a loop, try a little under one core, for example 0.9 cores for 15 minutes.
+          </div>
+          <div class="config-field">
+            <span class="config-label">Pause all rules</span>
+            <div class="config-toggle" :class="{ on: config.cpuPaused === 'true' }" @click="config.cpuPaused = config.cpuPaused === 'true' ? 'false' : 'true'; saveConfig()"></div>
+          </div>
+          <div class="config-hint" x-show="config.cpuPaused === 'true'" style="color:#d29922">All CPU rules are paused. Constat still measures, but does nothing.</div>
+
+          <div class="cpu-rules">
+            <div class="cpu-empty" x-show="config.cpuWatch.length === 0 && cpuEditIdx === -1">No rules yet. Add one here or from a container's details on the Containers tab.</div>
+            <template x-for="(r, idx) in config.cpuWatch" :key="idx + '|' + r.name + '|' + r.cores + '|' + r.action">
+              <div class="cpu-rule" :class="{ paused: config.cpuPaused === 'true' }">
+                <template x-if="cpuEditIdx !== idx">
+                  <div>
+                    <div class="cpu-rule-head">
+                      <span class="cpu-rule-name" x-text="r.name || '(no container)'"></span>
+                      <span class="cpu-rule-now" x-text="cpuNowText(idx)"></span>
+                      <span class="cpu-rule-btns">
+                        <button class="mwatch-btn" @click.stop="cpuStartEdit(idx)">Edit</button>
+                        <button class="mwatch-btn mwatch-btn-remove" @click.stop="cpuRemove(idx)">Remove</button>
+                      </span>
+                    </div>
+                    <div class="cpu-rule-what" x-text="cpuRuleText(r)"></div>
+                    <template x-if="cpuStat(idx) && cpuStat(idx).running">
+                      <div class="cpu-rule-meter">
+                        <div class="mwatch-bar"><div class="mwatch-bar-fill" :class="cpuBarClass(idx)" :style="'width:' + Math.min(cpuPct(idx), 100) + '%'"></div></div>
+                        <span class="cpu-rule-avg" x-text="cpuAvgText(idx)"></span>
+                      </div>
+                    </template>
+                    <div class="cpu-rule-state" :class="cpuStateClass(idx)" x-show="cpuStateText(idx)" x-text="cpuStateText(idx)"></div>
+                  </div>
+                </template>
+              </div>
+            </template>
+            <template x-if="cpuEditIdx !== -1">
+              <div class="cpu-rule cpu-form" @click.stop>
+                <div class="cpu-form-title" x-text="cpuEditIdx === config.cpuWatch.length ? 'New CPU rule' : 'Edit CPU rule'"></div>
+                <div class="cpu-form-row">
+                  <label><span>Container</span>
+                    <select x-model="cpuForm.name">
+                      <option value="">Choose…</option>
+                      <template x-for="n in cpuContainerNames()" :key="n"><option :value="n" x-text="n" :selected="n === cpuForm.name"></option></template>
+                    </select>
+                  </label>
+                  <label><span>Cores</span><input type="text" inputmode="decimal" x-model="cpuForm.cores" placeholder="0.9" style="width:70px"></label>
+                  <label><span>Action</span>
+                    <select x-model="cpuForm.action">
+                      <option value="warn" :selected="cpuForm.action === 'warn'">Warn</option>
+                      <option value="warn-restart" :selected="cpuForm.action === 'warn-restart'">Warn then restart</option>
+                      <option value="restart" :selected="cpuForm.action === 'restart'">Restart</option>
+                    </select>
+                  </label>
+                  <label><span>Window (min)</span><input type="text" inputmode="numeric" x-model="cpuForm.window" placeholder="15" style="width:60px"></label>
+                  <template x-if="cpuForm.action !== 'warn'">
+                    <label><span>Max restarts</span><input type="text" inputmode="numeric" x-model="cpuForm.maxRestarts" placeholder="0" style="width:60px"></label>
+                  </template>
+                  <template x-if="cpuForm.action !== 'warn'">
+                    <label><span>Period (h)</span><input type="text" inputmode="numeric" x-model="cpuForm.period" placeholder="24" style="width:60px"></label>
+                  </template>
+                </div>
+                <div class="cpu-form-hint" x-text="cpuFormHint()"></div>
+                <div class="cpu-form-error" x-show="cpuFormError" x-text="cpuFormError"></div>
+                <div class="cpu-form-btns">
+                  <button class="mwatch-btn" @click.stop="cpuSave()" style="background:#1f6feb;border-color:#1f6feb;color:#fff">Save</button>
+                  <button class="mwatch-btn" @click.stop="cpuEditIdx = -1; cpuFormError = ''">Cancel</button>
+                </div>
+              </div>
+            </template>
+          </div>
+          <button class="add-entry-btn" x-show="cpuEditIdx === -1" @click="cpuStartAdd('')" style="margin-top:8px">+ Add rule</button>
         </div>
       </div>
 
@@ -4408,7 +4553,7 @@
   <div x-show="activeTab === 'network'" x-cloak>
     <div class="net-view-switch">
       <div class="grp-src">
-        <button :class="{ active: netView !== 'ports' }" @click="setNetView('topology')">Topology</button>
+        <button :class="{ active: netView !== 'ports' && netView !== 'shared' }" @click="setNetView('topology')">Topology</button>
         <button :class="{ active: netView === 'ports' }" @click="setNetView('ports')">Ports</button>
         <button :class="{ active: netView === 'shared' }" @click="setNetView('shared')">Network Repair</button>
       </div>
@@ -4584,69 +4729,126 @@
     </div>
 
     <div class="net-topology" x-show="netView !== 'ports' && netView !== 'shared'">
+      <div class="topo-bar">
+        <input type="search" class="topo-search" placeholder="Find a container..." x-model="netQuery" aria-label="Find a container">
+        <label class="topo-toggle"><input type="checkbox" :checked="netShowStopped" @change="netSetPref('netShowStopped', $event.target.checked)"><span x-text="'Show stopped (' + netStoppedTotal() + ')'"></span></label>
+        <label class="topo-toggle"><input type="checkbox" :checked="netShowIP" @change="netSetPref('netShowIP', $event.target.checked)"><span>Show IP addresses</span></label>
+        <div class="topo-jump" x-show="netCards().length > 1">
+          <template x-for="card in netCards()" :key="'j-' + card.name">
+            <button type="button" @click="netJump(card.name)" x-text="card.title"></button>
+          </template>
+        </div>
+      </div>
 
-      <div class="loading" x-show="netLoading">Loading network topology...</div>
+      <div class="loading" x-show="netLoading && !netData">Loading networks...</div>
 
-      <template x-if="netData && !netLoading">
-        <div>
-          <template x-for="net in netData.networks" :key="net.name">
-            <div class="net-lane" :class="'lane-' + net.type">
-              <div class="net-lane-header">
-                <span class="net-lane-dot"></span>
-                <span x-text="net.name"></span>
-                <span class="net-lane-subnet">
-                  <span x-show="net.subnet" x-text="net.subnet"></span>
-                  <span x-show="net.driver && net.driver !== 'bridge'" x-text="'(' + net.driver + ')'"></span>
-                  <span x-show="net.type === 'shared'" x-text="'shared namespace'"></span>
-                </span>
-                <span class="net-lane-count" x-text="net.containers.length + ' container' + (net.containers.length !== 1 ? 's' : '')"></span>
+      <template x-if="netData">
+        <div :class="{ 'topo-dim': !!netQuery.trim(), 'topo-ips': netShowIP }">
+          <template x-for="card in netCards()" :key="card.name">
+            <div class="topo-card" :id="'topo-' + card.name">
+              <div class="topo-head">
+                <span class="topo-dot" :class="'topo-' + card.type"></span>
+                <span class="topo-name" x-text="card.title"></span>
+                <span class="topo-subnet" x-show="card.subnet" x-text="card.subnet"></span>
+                <span class="topo-kind" x-show="card.kind" x-text="card.kind"></span>
+                <span class="topo-count" x-text="card.running + ' running' + (card.stopped ? ' · ' + card.stopped + ' stopped' : '')"></span>
               </div>
-              <div class="net-lane-body" :style="'grid-template-columns: repeat(' + netBalancedCols($el, net.containers.length) + ', 1fr)'">
-                <template x-for="c in net.containers" :key="c.id || c.name">
-                  <div class="net-node" :class="{ expanded: netExpandedId === (c.id || c.name) }" @click="netToggleExpand(c, net)">
-                    <span class="node-dot" :class="c.state === 'running' ? (c.health === 'unhealthy' ? 'unhealthy' : 'running') : 'stopped'"></span>
-                    <span class="node-name" x-text="c.name"></span>
-                    <span class="node-shared" x-show="c.sharedVia" x-text="'→ ' + c.sharedVia"></span>
-                    <span class="node-parent-tag" x-show="net.type === 'shared' && !c.sharedVia && net.containers.length > 1">PARENT</span>
-                  </div>
-                </template>
-              </div>
-              <!-- Detail panel below the lane body -->
-              <template x-if="netExpandedContainer(net)">
-                <div class="net-node-detail" x-transition>
-                  <div class="net-detail-grid">
-                    <span class="net-detail-key">Container</span>
-                    <span class="net-detail-val" style="font-weight:600" x-text="netExpandedContainer(net).name"></span>
-                    <span class="net-detail-key">IP Address</span>
-                    <span class="net-detail-val" x-text="netExpandedContainer(net).ip || '—'"></span>
-                    <span class="net-detail-key">MAC Address</span>
-                    <span class="net-detail-val" x-text="netExpandedContainer(net).mac || '—'"></span>
-                    <span class="net-detail-key">Gateway</span>
-                    <span class="net-detail-val" x-text="netExpandedContainer(net).gateway || '—'"></span>
-                    <span class="net-detail-key">Ports</span>
-                    <span class="net-detail-val" x-text="netExpandedContainer(net).ports || '—'"></span>
-                    <template x-if="netExpandedContainer(net).sharedVia">
-                      <span style="display:contents">
-                        <span class="net-detail-key">Network via</span>
-                        <span class="net-detail-val" x-text="'container:' + netExpandedContainer(net).sharedVia"></span>
-                      </span>
-                    </template>
-                  </div>
-                  <div class="net-detail-section">
-                    <div class="net-detail-section-title">Reachable containers on this network</div>
-                    <div class="net-reach-list">
-                      <template x-for="other in net.containers.filter(o => o.name !== netExpandedContainer(net).name)" :key="other.name">
-                        <div class="net-reach-item">
-                          <span class="net-reach-dot" :style="'background:' + (other.state === 'running' ? '#3fb950' : '#f85149')"></span>
-                          <span x-text="other.name"></span>
+              <div class="topo-body">
+                <template x-if="card.groups.length">
+                  <div>
+                    <div class="topo-sub">Shared network</div>
+                    <div class="topo-vrow">
+                      <template x-for="g in card.groups" :key="g.parent.name">
+                        <div class="topo-vgroup" :class="{ hit: netHit(g.parent) || g.deps.some(d => netHit(d)) }">
+                          <div class="topo-vparent">
+                            <button type="button" class="topo-chip" :class="netChipClass(g.parent, card)" :title="netChipTitle(g.parent)" @click="netToggleExpand(g.parent, card)">
+                              <span class="topo-cdot"></span><span x-text="g.parent.name"></span><span class="topo-ip" x-show="g.parent.ip" x-text="g.parent.ip"></span>
+                            </button>
+                            <span class="topo-vtag" x-text="g.all + (g.all === 1 ? ' uses' : ' use') + ' its network'"></span>
+                          </div>
+                          <div class="topo-deps" x-show="g.deps.length">
+                            <template x-for="d in g.deps" :key="d.name">
+                              <button type="button" class="topo-chip" :class="netChipClass(d, card)" :title="netChipTitle(d)" @click="netToggleExpand(d, card)">
+                                <span class="topo-cdot"></span><span x-text="d.name"></span>
+                              </button>
+                            </template>
+                          </div>
                         </div>
                       </template>
                     </div>
+                    <div class="topo-sub" x-show="card.rest.length">Containers</div>
                   </div>
+                </template>
+                <div class="topo-chips" x-show="card.rest.length">
+                  <template x-for="c in card.rest" :key="c.name">
+                    <button type="button" class="topo-chip" :class="netChipClass(c, card)" :title="netChipTitle(c)" @click="netToggleExpand(c, card)">
+                      <span class="topo-cdot"></span><span x-text="c.name"></span><span class="topo-ip" x-show="c.ip" x-text="c.ip"></span>
+                    </button>
+                  </template>
                 </div>
-              </template>
+                <template x-if="card.stoppedShown.length">
+                  <div class="topo-stopped">
+                    <div class="topo-sub">Stopped</div>
+                    <div class="topo-chips">
+                      <template x-for="c in card.stoppedShown" :key="c.name">
+                        <button type="button" class="topo-chip" :class="netChipClass(c, card)" :title="netChipTitle(c)" @click="netToggleExpand(c, card)">
+                          <span class="topo-cdot"></span><span x-text="c.name"></span><span class="topo-ip" x-show="c.ip" x-text="c.ip"></span>
+                        </button>
+                      </template>
+                    </div>
+                  </div>
+                </template>
+                <div class="topo-hidden" x-show="card.hidden" x-text="card.hidden + ' stopped container' + (card.hidden === 1 ? '' : 's') + ' hidden.'"></div>
+
+                <!-- Detail panel -->
+                <template x-if="netExpandedContainer(card)">
+                  <div class="net-node-detail">
+                    <div class="net-detail-grid">
+                      <span class="net-detail-key">Container</span>
+                      <span class="net-detail-val" style="font-weight:600" x-text="netExpandedContainer(card).name"></span>
+                      <span class="net-detail-key">State</span>
+                      <span class="net-detail-val" x-text="netExpandedContainer(card).state"></span>
+                      <template x-if="netExpandedContainer(card).sharedVia">
+                        <span style="display:contents">
+                          <span class="net-detail-key">Network via</span>
+                          <span class="net-detail-val" x-text="netExpandedContainer(card).sharedVia"></span>
+                        </span>
+                      </template>
+                      <template x-if="!netExpandedContainer(card).sharedVia">
+                        <span style="display:contents">
+                          <span class="net-detail-key">IP address</span>
+                          <span class="net-detail-val" x-text="netExpandedContainer(card).ip || '-'"></span>
+                          <span class="net-detail-key">MAC address</span>
+                          <span class="net-detail-val" x-text="netExpandedContainer(card).mac || '-'"></span>
+                          <span class="net-detail-key">Gateway</span>
+                          <span class="net-detail-val" x-text="netExpandedContainer(card).gateway || '-'"></span>
+                        </span>
+                      </template>
+                      <span class="net-detail-key">Ports</span>
+                      <span class="net-detail-val" x-text="netExpandedContainer(card).ports || '-'"></span>
+                    </div>
+                    <div class="net-detail-section" x-show="card.all.length > 1">
+                      <div class="net-detail-section-title">Reachable containers on this network</div>
+                      <div class="net-reach-list">
+                        <template x-for="other in card.all.filter(o => o.name !== netExpandedContainer(card).name && o.state === 'running')" :key="other.name">
+                          <div class="net-reach-item">
+                            <span class="net-reach-dot" style="background:#3fb950"></span>
+                            <span x-text="other.name"></span>
+                          </div>
+                        </template>
+                      </div>
+                    </div>
+                  </div>
+                </template>
+              </div>
             </div>
           </template>
+          <div class="topo-empty" x-show="netEmptyNets().length">
+            <span>Networks without containers:</span>
+            <template x-for="n in netEmptyNets()" :key="n.name">
+              <span class="topo-empty-net"><span x-text="n.name"></span><span class="topo-subnet" x-show="n.subnet" x-text="n.subnet"></span><span class="topo-kind" x-show="n.driver && n.driver !== 'bridge'" x-text="n.driver"></span></span>
+            </template>
+          </div>
         </div>
       </template>
     </div>
@@ -5019,7 +5221,7 @@ function app() {
     eventsPage: 0,
 
     // Config tab
-    config: { memoryWatch: [], memoryPaused: 'false', memoryPollInterval: '30', memoryDefaultDuration: '300', imageCleanupEnabled: 'false', imageCleanupTime: '03:00', imageCleanupDryRun: 'false', cleanupOrphanImages: 'false', cleanupUnusedImages: 'false', cleanupVolumes: 'false', cleanupMinAgeDays: '3', cleanupKeep: '', enableDiscord: 'false', webhookState: '', webhookHealth: '', botName: 'Constat', serverLabel: '', batchWindow: '5', excludeContainers: '', summaryInterval: '21600', restartLabel: 'constat.restart', restartCooldown: '300', maxRestarts: '3', timezone: '', timeFormat: '24h', dateFormat: 'YYYY-MM-DD', showStats: 'true', showCharts: 'true', colorStarted: '2ecc71', colorStopped: '95a5a6', colorDied: 'ed4245', colorUnhealthy: 'e74c3c', colorRecovered: '3498db', authentication: 'forms', authenticationRequired: 'disabled_for_local_addresses', trustedProxies: '', trustedNetworks: '', sessionTtlDays: '30' },
+    config: { memoryWatch: [], memoryPaused: 'false', cpuWatch: [], cpuPaused: 'false', memoryPollInterval: '30', memoryDefaultDuration: '300', imageCleanupEnabled: 'false', imageCleanupTime: '03:00', imageCleanupDryRun: 'false', cleanupOrphanImages: 'false', cleanupUnusedImages: 'false', cleanupVolumes: 'false', cleanupMinAgeDays: '3', cleanupKeep: '', enableDiscord: 'false', webhookState: '', webhookHealth: '', botName: 'Constat', serverLabel: '', batchWindow: '5', excludeContainers: '', summaryInterval: '21600', restartLabel: 'constat.restart', restartCooldown: '300', maxRestarts: '3', timezone: '', timeFormat: '24h', dateFormat: 'YYYY-MM-DD', showStats: 'true', showCharts: 'true', colorStarted: '2ecc71', colorStopped: '95a5a6', colorDied: 'ed4245', colorUnhealthy: 'e74c3c', colorRecovered: '3498db', authentication: 'forms', authenticationRequired: 'disabled_for_local_addresses', trustedProxies: '', trustedNetworks: '', sessionTtlDays: '30' },
     configLoading: false,
     configSaving: false,
     configDirty: false,
@@ -5072,7 +5274,11 @@ function app() {
     groupMemberEnabled: {},
     groupChartRefreshInterval: null,
     groupActionConfirm: null,
-    toolsSections: { memory: false, rules: true, cleanup: false, updates: false, registry: false, netrepair: false },
+    cpuStatus: null,
+    cpuEditIdx: -1,
+    cpuForm: { name: '', cores: '', action: 'warn-restart', window: '', maxRestarts: '', period: '' },
+    cpuFormError: '',
+    toolsSections: { cpu: false, memory: false, rules: true, cleanup: false, updates: false, registry: false, netrepair: false },
 
     // Registry login (private image update checks)
     registryAuths: [],
@@ -5247,6 +5453,10 @@ function app() {
     pwLogFollow: true,
     netLoading: false,
     netExpandedId: null,
+    netExpandedCard: null,
+    netQuery: '',
+    netShowStopped: (() => { try { return localStorage.getItem('constat-net-stopped') === '1'; } catch (e) { return false; } })(),
+    netShowIP: (() => { try { return localStorage.getItem('constat-net-ip') === '1'; } catch (e) { return false; } })(),
 
     initMobileView() {
       const saved = localStorage.getItem('constat-mobile-view');
@@ -5284,6 +5494,11 @@ function app() {
       // Containers that lost the network they share with another one.
       this.fetchParentWatch();
       setInterval(() => { if (!(this.activeTab === 'network' && this.netView === 'shared')) this.fetchParentWatch(); }, 60000);
+      this.fetchCPUWatch();
+      setInterval(() => {
+        const open = (this.activeTab === 'tools' && this.toolsSections.cpu) || (this.activeTab === 'containers' && this.expandedId && this.config && this.config.cpuWatch && this.config.cpuWatch.length);
+        if (open && !document.hidden) this.fetchCPUWatch();
+      }, 10000);
       // Connect stats SSE (always on — header needs totals)
       this.connectStatsSSE();
       // 1-second tick for memory watch timer reactivity
@@ -5301,6 +5516,7 @@ function app() {
       const prev = this.activeTab;
       this.activeTab = tab;
 
+      if (tab === 'tools' && prev !== 'tools') this.fetchCPUWatch();
       if (tab === 'events' && prev !== 'events') {
         this.fetchEvents(true);
         this.connectEventsSSE();
@@ -5347,8 +5563,8 @@ function app() {
         sequences: 'Start and stop containers in order with dependency chains. Containers in a stage start together; the next stage waits until they are ready.',
         network: this.netView === 'ports' ? 'Which ports the containers use on this server. Type a number to see if it is free.'
           : this.netView === 'shared' ? 'Containers that use the network of another container, for example a VPN container.'
-          : 'Containers grouped by network. Click a container for details.',
-        tools: 'Memory watch, cleanup, image updates and network repair.',
+          : 'Containers grouped by network. Containers that use another container\'s network are drawn under it. Click a container for details.',
+        tools: 'CPU watch, memory watch, cleanup, image updates and network repair.',
         config: 'Changes take effect after container restart.',
       };
       return descs[this.activeTab] || '';
@@ -5576,31 +5792,137 @@ function app() {
       }
     },
 
-    netToggleExpand(container, net) {
+    netToggleExpand(container, card) {
       const key = container.id || container.name;
-      if (this.netExpandedId === key) {
+      if (this.netExpandedId === key && this.netExpandedCard === card.name) {
         this.netExpandedId = null;
         this._netExpandedData = null;
       } else {
         this.netExpandedId = key;
+        this.netExpandedCard = card.name;
         this._netExpandedData = container;
       }
     },
 
-    netExpandedContainer(net) {
-      if (!this.netExpandedId) return null;
-      if (this._netExpandedData) return this._netExpandedData;
-      return net.containers.find(c => (c.id || c.name) === this.netExpandedId) || null;
+    netExpandedContainer(card) {
+      if (!this.netExpandedId || this.netExpandedCard !== card.name) return null;
+      return card.all.find(c => (c.id || c.name) === this.netExpandedId) || this._netExpandedData;
     },
 
-    netBalancedCols(el, count) {
-      if (count <= 1) return 1;
-      const width = el?.offsetWidth || 1400;
-      const minCard = 155;
-      const maxPerRow = Math.max(1, Math.floor(width / minCard));
-      if (count <= maxPerRow) return count;
-      const rows = Math.ceil(count / maxPerRow);
-      return Math.ceil(count / rows);
+    netSetPref(key, on) {
+      this[key] = on;
+      const store = { netShowStopped: 'constat-net-stopped', netShowIP: 'constat-net-ip' }[key];
+      try { localStorage.setItem(store, on ? '1' : '0'); } catch (e) {}
+    },
+
+    netHit(c) {
+      const q = this.netQuery.trim().toLowerCase();
+      return !!q && c.name.toLowerCase().includes(q);
+    },
+
+    netChipClass(c, card) {
+      return {
+        stopped: c.state !== 'running',
+        unhealthy: c.state === 'running' && c.health === 'unhealthy',
+        hit: this.netHit(c),
+        expanded: this.netExpandedId === (c.id || c.name) && this.netExpandedCard === card.name,
+      };
+    },
+
+    netChipTitle(c) {
+      const bits = [c.name];
+      if (c.ip) bits.push(c.ip);
+      if (c.state !== 'running') bits.push(c.state);
+      else if (c.health === 'unhealthy') bits.push('unhealthy');
+      if (c.sharedVia) bits.push('uses the network of ' + c.sharedVia);
+      return bits.join(' · ');
+    },
+
+    // One card per network. Containers that use another container's network
+    // are drawn under that container, in the network it is on, instead of
+    // in a lane of their own.
+    netCards() {
+      if (!this.netData) return [];
+      const nets = this.netData.networks || [];
+      const byName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+      const run = c => c.state === 'running';
+      const showStopped = this.netShowStopped;
+      const q = this.netQuery.trim().toLowerCase();
+      const visible = c => run(c) || showStopped || (q && c.name.toLowerCase().includes(q));
+      const shared = {};
+      for (const n of nets) {
+        if (n.type !== 'shared') continue;
+        const parent = n.name.replace(/^container:/, '');
+        shared[parent] = (n.containers || []).filter(c => c.sharedVia);
+      }
+      const placed = new Set();
+      const cards = [];
+      for (const n of nets) {
+        if (n.type === 'shared' || !(n.containers || []).length) continue;
+        const all = [...n.containers];
+        const groups = [];
+        for (const c of n.containers) {
+          if (!shared[c.name] || placed.has(c.name)) continue;
+          placed.add(c.name);
+          const deps = [...shared[c.name]].sort(byName);
+          all.push(...deps);
+          if (!visible(c) && !deps.some(visible)) continue;
+          groups.push({ parent: c, deps: deps.filter(visible), all: deps.length });
+        }
+        groups.sort((a, b) => byName(a.parent, b.parent));
+        const inGroup = new Set(groups.map(g => g.parent.name));
+        const own = n.containers.filter(c => !inGroup.has(c.name));
+        const rest = own.filter(run).sort(byName);
+        const stoppedAll = own.filter(c => !run(c)).sort(byName);
+        const stoppedShown = stoppedAll.filter(visible);
+        const running = all.filter(run).length;
+        const stoppedDrawn = stoppedShown.length + groups.reduce((s, g) => s + (run(g.parent) ? 0 : 1) + g.deps.filter(c => !run(c)).length, 0);
+        cards.push({
+          name: n.name,
+          title: n.name,
+          type: n.type,
+          subnet: n.subnet,
+          kind: n.type === 'host' && n.name !== 'host' ? 'host' : (n.type === 'macvlan' ? n.driver : ''),
+          all, groups, rest, stoppedShown,
+          running, stopped: all.length - running,
+          hidden: all.length - running - stoppedDrawn,
+        });
+      }
+      // A container whose network parent is gone or is not on any network.
+      for (const parent of Object.keys(shared)) {
+        if (placed.has(parent)) continue;
+        const deps = [...shared[parent]].sort(byName);
+        const running = deps.filter(run).length;
+        const shown = deps.filter(visible);
+        cards.push({
+          name: 'container:' + parent, type: 'shared', subnet: '',
+          title: /^[0-9a-f]{12,64}$/.test(parent) ? 'Network of a removed container' : 'Network of ' + parent,
+          kind: 'not found', all: deps, groups: [], rest: shown.filter(run), stoppedShown: shown.filter(c => !run(c)),
+          running, stopped: deps.length - running, hidden: deps.length - shown.length,
+        });
+      }
+      return cards;
+    },
+
+    netStoppedTotal() {
+      if (!this.netData) return 0;
+      let n = 0;
+      for (const net of this.netData.networks || []) {
+        for (const c of net.containers || []) {
+          if (c.state === 'running') continue;
+          if (net.type === 'shared' && !c.sharedVia) continue; // counted on its own network
+          n++;
+        }
+      }
+      return n;
+    },
+
+    netEmptyNets() {
+      return ((this.netData && this.netData.networks) || []).filter(n => n.type !== 'shared' && !(n.containers || []).length);
+    },
+
+    netJump(name) {
+      document.getElementById('topo-' + name)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     },
 
     // ---- Sorting ----
@@ -6809,6 +7131,171 @@ function app() {
       await this.saveConfig();
     },
 
+    // ---- CPU Watch ----
+    async fetchCPUWatch() {
+      try {
+        const r = await fetch('/api/cpu-watch');
+        if (r.ok) this.cpuStatus = await r.json();
+      } catch (e) {}
+    },
+    cpuStat(idx) {
+      return (this.cpuStatus && this.cpuStatus.rules || []).find(r => r.idx === idx && !r.problem) || null;
+    },
+    cpuProblem(idx) {
+      const r = (this.cpuStatus && this.cpuStatus.rules || []).find(r => r.idx === idx && r.problem);
+      return r ? r.problem : '';
+    },
+    cpuHost() { return (this.cpuStatus && this.cpuStatus.hostCpus) || this.hostCpus || 0; },
+    cpuCoresText(c) {
+      const n = Math.round(c * 100) / 100;
+      return n === 1 ? '1 core' : n + ' cores';
+    },
+    cpuShareText(cores, limit) {
+      const host = this.cpuHost();
+      const parts = [];
+      if (host) parts.push(Math.round(cores / host * 100) + '% of the server');
+      if (limit) parts.push(Math.round(cores / limit * 100) + '% of its limit');
+      return parts.join(', ');
+    },
+    cpuActionText(a) {
+      return { warn: 'Warn', restart: 'Restart', 'warn-restart': 'Warn then restart' }[a] || a;
+    },
+    cpuRuleText(r) {
+      if (!r) return '';
+      const cores = parseFloat(r.cores);
+      const idx = this.config.cpuWatch.indexOf(r);
+      const st = idx >= 0 ? this.cpuStat(idx) : null;
+      const share = isNaN(cores) ? '' : this.cpuShareText(cores, st && st.limitCores);
+      let t = this.cpuActionText(r.action) + ' above ' + (isNaN(cores) ? r.cores : this.cpuCoresText(cores)) + (share ? ' (' + share + ')' : '');
+      t += ', averaged over ' + (r.window || '15') + ' min';
+      const max = parseInt(r.maxRestarts || '0', 10);
+      if (r.action !== 'warn' && max > 0) t += '. Stops it after ' + max + ' restart' + (max === 1 ? '' : 's') + ' in ' + (r.period || '24h').replace(/^(\d+)$/, '$1h');
+      return t;
+    },
+    cpuNowText(idx) {
+      if (this.cpuProblem(idx)) return '';
+      const r = this.config.cpuWatch[idx];
+      const c = r && this.containers.find(x => x.name === r.name);
+      if (!c) return 'not found';
+      if (c.state !== 'running') return 'not running';
+      const st = this.cpuStat(idx);
+      return 'now ' + this.cpuCoresText(st && st.running ? st.now : c.cpu / 100);
+    },
+    cpuPct(idx) {
+      const st = this.cpuStat(idx);
+      return st && st.cores ? st.average / st.cores * 100 : 0;
+    },
+    cpuBarClass(idx) {
+      const p = this.cpuPct(idx);
+      return p >= 100 ? 'mwatch-bar-red' : p >= 80 ? 'mwatch-bar-yellow' : 'mwatch-bar-green';
+    },
+    cpuAvgText(idx) {
+      const st = this.cpuStat(idx);
+      if (!st) return '';
+      const min = Math.round(st.window / 60);
+      if (st.full) return 'Average ' + this.cpuCoresText(st.average) + ' over ' + min + ' min';
+      return 'Average ' + this.cpuCoresText(st.average) + ', measured ' + Math.floor(st.collected / 60) + ' of ' + min + ' min';
+    },
+    cpuStateText(idx) {
+      const p = this.cpuProblem(idx);
+      if (p) return 'Not used: ' + p;
+      const st = this.cpuStat(idx);
+      if (!st) return '';
+      const parts = [];
+      if (st.state === 'restarting') parts.push('Restarting now');
+      else if (st.state === 'warned') parts.push('Warned. Restarts it if it is still high after another ' + Math.round(st.window / 60) + ' min.');
+      else if (st.state === 'acted') parts.push(st.action === 'warn' ? 'Warned. Waits until it is back below the limit.' : 'Restarted. Watching it again.');
+      if (st.maxRestarts > 0) parts.push(st.restarts + ' of ' + st.maxRestarts + ' restarts used in the last ' + st.period);
+      return parts.join(' ');
+    },
+    cpuStateClass(idx) {
+      if (this.cpuProblem(idx)) return 'bad';
+      const st = this.cpuStat(idx);
+      return st && st.state ? 'on' : '';
+    },
+    cpuRulesFor(name) {
+      const out = [];
+      (this.config && this.config.cpuWatch || []).forEach((r, i) => { if (r.name === name) out.push(i); });
+      return out;
+    },
+    cpuContainerNames() {
+      const names = this.containers.map(c => c.name).filter(n => !/-constat-(old|failed|updater)$/.test(n));
+      if (this.cpuForm.name && !names.includes(this.cpuForm.name)) names.push(this.cpuForm.name);
+      return names.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+    },
+    cpuCellTitle(c) {
+      const host = this.hostCpus;
+      return this.cpuCoresText(c.cpu / 100) + (host ? ', ' + Math.round(c.cpu / host) + '% of the server' : '');
+    },
+    cpuStartAdd(name) {
+      this.cpuForm = { name: name || '', cores: '0.9', action: 'warn-restart', window: '15', maxRestarts: '', period: '' };
+      this.cpuFormError = '';
+      this.cpuEditIdx = this.config.cpuWatch.length;
+    },
+    cpuStartEdit(idx) {
+      const r = this.config.cpuWatch[idx];
+      this.cpuForm = { name: r.name, cores: r.cores, action: r.action, window: r.window || '', maxRestarts: r.maxRestarts || '', period: (r.period || '').replace(/h$/, '') };
+      this.cpuFormError = '';
+      this.cpuEditIdx = idx;
+    },
+    cpuOpenTools(name, edit) {
+      this.switchTab('tools');
+      this.toolsSections.cpu = true;
+      const idx = this.cpuRulesFor(name)[0];
+      if (edit && idx !== undefined) this.cpuStartEdit(idx);
+      else this.cpuStartAdd(name);
+      this.$nextTick(() => document.getElementById('tools-cpu')?.scrollIntoView({ block: 'start' }));
+    },
+    cpuFormHint() {
+      const f = this.cpuForm;
+      const cores = parseFloat(f.cores);
+      const bits = [];
+      if (!isNaN(cores) && cores > 0) {
+        const c = this.containers.find(x => x.name === f.name);
+        const st = this.config.cpuWatch.findIndex(r => r.name === f.name);
+        const limit = st >= 0 && this.cpuStat(st) ? this.cpuStat(st).limitCores : 0;
+        bits.push(this.cpuCoresText(cores) + ' is ' + this.cpuShareText(cores, limit) + '.');
+        if (c && c.state === 'running') bits.push(f.name + ' uses ' + this.cpuCoresText(c.cpu / 100) + ' now' + (c.avgCpu > 0 ? ', ' + this.cpuCoresText(c.avgCpu / 100) + ' on average' : '') + '.');
+      }
+      if (f.action === 'warn-restart') bits.push('Warns after one window above the limit and restarts after the next.');
+      return bits.join(' ');
+    },
+    async cpuSave() {
+      const f = this.cpuForm;
+      const num = v => String(v || '').replace(/[^0-9]/g, '');
+      const entry = {
+        name: f.name.trim(),
+        cores: String(f.cores || '').trim().replace(',', '.'),
+        action: f.action,
+        window: num(f.window),
+        maxRestarts: f.action === 'warn' ? '' : num(f.maxRestarts),
+        period: f.action === 'warn' || !num(f.period) ? '' : num(f.period) + 'h',
+      };
+      if (entry.window === '15') entry.window = '';
+      if (entry.maxRestarts === '0') entry.maxRestarts = '';
+      if (!entry.name) { this.cpuFormError = 'Choose a container.'; return; }
+      const c = parseFloat(entry.cores);
+      if (!(c > 0)) { this.cpuFormError = 'Cores must be a number above 0, like 0.9 or 4.'; return; }
+      if (!entry.maxRestarts) entry.period = '';
+      const list = this.config.cpuWatch;
+      const before = list.slice();
+      if (this.cpuEditIdx >= list.length) list.push(entry);
+      else list.splice(this.cpuEditIdx, 1, entry);
+      this.configDirty = true;
+      await this.saveConfig();
+      if (this.configError) { this.cpuFormError = this.configError; this.config.cpuWatch = before; return; }
+      this.cpuEditIdx = -1;
+      this.cpuFormError = '';
+      this.fetchCPUWatch();
+    },
+    async cpuRemove(idx) {
+      this.config.cpuWatch.splice(idx, 1);
+      this.cpuEditIdx = -1;
+      this.configDirty = true;
+      await this.saveConfig();
+      this.fetchCPUWatch();
+    },
+
     // ---- Events ----
     async fetchEvents(reset) {
       if (reset) {
@@ -7300,7 +7787,12 @@ function app() {
       // Memory events take priority as trigger badge
       const hasMemRestart = types.includes('memory') && actions.includes('restart');
       const hasMemWarn = types.includes('memory') && (actions.includes('warn') || actions.includes('notify'));
-      if (hasMemRestart) {
+      const cpu = types.includes('cpu');
+      if (cpu && (actions.includes('restart') || actions.includes('stopped'))) {
+        badges.push('cpu-restart');
+      } else if (cpu && actions.includes('warn')) {
+        badges.push('cpu-warn');
+      } else if (hasMemRestart) {
         badges.push('mem-restart');
       } else if (hasMemWarn) {
         badges.push('mem-warn');
@@ -8092,7 +8584,8 @@ function app() {
       }
       this.configSaving = true;
       this.configError = '';
-      this.configSuccess = '';
+      // configSuccess is left as it is: hiding and showing it again while
+      // its transition runs makes Alpine reject a promise nobody handles.
       // When disabling auth, server requires confirm_password IN THE BODY
       // (not a header — reverse proxies often log headers but rarely log
       // bodies, so this avoids leaking the password to access logs).
@@ -8123,13 +8616,15 @@ function app() {
             return;
           }
           this.configError = msg;
+          this.configSuccess = '';
           return;
         }
         // Clear the one-time password buffer as soon as it's no longer needed.
         this.disableAuthPassword = '';
         this.configSuccess = 'Saved successfully';
         this.configDirty = false;
-        setTimeout(() => { this.configSuccess = ''; }, 3000);
+        clearTimeout(this._savedTimer);
+        this._savedTimer = setTimeout(() => { this.configSuccess = ''; }, 3000);
         // Refresh updates list immediately so newly-excluded containers
         // disappear without waiting for the next 60s poll.
         this.fetchUpdates();
