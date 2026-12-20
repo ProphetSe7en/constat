@@ -1404,9 +1404,9 @@
                       <span x-text="formatBytes(mwMem(c, mw)) + ' ' + (mw.metric === 'process' ? 'process' : 'total')"></span>
                       <span x-text="formatLimit(mw.limit)"></span>
                     </div>
-                    <div x-show="mwatchElapsedSec(c.name, mw.idx) >= 0"
+                    <div x-show="mwatchTimerText(c.name, mw.idx, mw)"
                       style="font-size:11px;margin-top:3px;font-weight:600"
-                      :style="mw.action === 'restart' ? 'color:#f85149' : 'color:#d29922'"
+                      :style="{ color: mwRestarts(mw.action) ? '#f85149' : '#d29922' }"
                       x-text="mwatchTimerText(c.name, mw.idx, mw)">
                     </div>
                   </div>
@@ -2343,9 +2343,9 @@
                                     <span x-text="memoryWatchPercentForEntry(c, mw).toFixed(0) + '%'"></span>
                                     <span x-text="formatLimit(mw.limit)"></span>
                                   </div>
-                                  <div x-show="mwatchElapsedSec(c.name, mw.idx) >= 0"
+                                  <div x-show="mwatchTimerText(c.name, mw.idx, mw)"
                                     style="font-size:11px;margin-top:4px;font-weight:600"
-                                    :style="mw.action === 'restart' ? 'color:#f85149' : 'color:#d29922'"
+                                    :style="{ color: mwRestarts(mw.action) ? '#f85149' : '#d29922' }"
                                     x-text="mwatchTimerText(c.name, mw.idx, mw)">
                                   </div>
                                   <div style="margin-top:6px;display:flex;gap:8px">
@@ -2357,7 +2357,7 @@
                               <!-- Edit mode -->
                               <template x-if="mwatchEditIdx === mw.idx">
                                 <div @click.stop>
-                                  <div style="font-size:10px;color:#8b949e;margin-bottom:6px" x-text="mwatchEditForm.action === 'warn' ? 'Send Discord notification when memory stays above the limit for the duration.' : 'Restart when memory stays above the limit for the duration. Optionally stop permanently after max restarts within the time window.'"></div>
+                                  <div style="font-size:10px;color:#8b949e;margin-bottom:6px" x-text="mwFormHint(mwatchEditForm.action)"></div>
                                   <div class="mwatch-inline-form" style="flex-wrap:wrap;gap:8px">
                                     <div style="display:flex;flex-direction:column;gap:2px">
                                       <span style="font-size:9px;color:#8b949e;text-transform:uppercase">Limit</span>
@@ -2368,6 +2368,7 @@
                                       <select x-model="mwatchEditForm.action">
                                         <option value="warn">warn</option>
                                         <option value="restart">restart</option>
+                                        <option value="warn-restart">warn then restart</option>
                                       </select>
                                     </div>
                                     <div style="display:flex;flex-direction:column;gap:2px">
@@ -2381,13 +2382,13 @@
                                       <span style="font-size:9px;color:#8b949e;text-transform:uppercase">Duration (s)</span>
                                       <input type="text" x-model="mwatchEditForm.duration" placeholder="300" style="width:60px">
                                     </div>
-                                    <template x-if="mwatchEditForm.action === 'restart'">
+                                    <template x-if="mwatchEditForm.action !== 'warn'">
                                       <div style="display:flex;flex-direction:column;gap:2px">
                                         <span style="font-size:9px;color:#8b949e;text-transform:uppercase">Max restarts</span>
                                         <input type="text" x-model="mwatchEditForm.maxTriggers" placeholder="0" style="width:50px">
                                       </div>
                                     </template>
-                                    <template x-if="mwatchEditForm.action === 'restart'">
+                                    <template x-if="mwatchEditForm.action !== 'warn'">
                                       <div style="display:flex;flex-direction:column;gap:2px">
                                         <span style="font-size:9px;color:#8b949e;text-transform:uppercase">Period (h)</span>
                                         <input type="text" x-model="mwatchEditForm.maxWindow" placeholder="24" style="width:50px">
@@ -2409,7 +2410,7 @@
                         <button class="mwatch-btn" x-show="!mwatchAdding || mwatchAddingFor !== c.name" @click.stop="startAddMemoryWatch(c.name)" style="margin-top:8px">+ Add rule</button>
                         <!-- Add form (full width) -->
                         <div x-show="mwatchAdding && mwatchAddingFor === c.name" @click.stop style="margin-top:8px">
-                          <div style="font-size:10px;color:#8b949e;margin-bottom:6px" x-text="mwatchForm.action === 'warn' ? 'Send Discord notification when memory stays above the limit for the duration.' : 'Restart when memory stays above the limit for the duration. Optionally stop permanently after max restarts within the time window.'"></div>
+                          <div style="font-size:10px;color:#8b949e;margin-bottom:6px" x-text="mwFormHint(mwatchForm.action)"></div>
                           <div class="mwatch-inline-form" style="flex-wrap:wrap;gap:8px">
                             <div style="display:flex;flex-direction:column;gap:2px">
                               <span style="font-size:9px;color:#8b949e;text-transform:uppercase">Limit</span>
@@ -2420,6 +2421,7 @@
                               <select x-model="mwatchForm.action">
                                 <option value="warn">warn</option>
                                 <option value="restart">restart</option>
+                                        <option value="warn-restart">warn then restart</option>
                               </select>
                             </div>
                             <div style="display:flex;flex-direction:column;gap:2px">
@@ -2433,13 +2435,13 @@
                               <span style="font-size:9px;color:#8b949e;text-transform:uppercase">Duration (s)</span>
                               <input type="text" x-model="mwatchForm.duration" placeholder="300" style="width:60px">
                             </div>
-                            <template x-if="mwatchForm.action === 'restart'">
+                            <template x-if="mwatchForm.action !== 'warn'">
                               <div style="display:flex;flex-direction:column;gap:2px">
                                 <span style="font-size:9px;color:#8b949e;text-transform:uppercase">Max restarts</span>
                                 <input type="text" x-model="mwatchForm.maxTriggers" placeholder="0" style="width:50px">
                               </div>
                             </template>
-                            <template x-if="mwatchForm.action === 'restart'">
+                            <template x-if="mwatchForm.action !== 'warn'">
                               <div style="display:flex;flex-direction:column;gap:2px">
                                 <span style="font-size:9px;color:#8b949e;text-transform:uppercase">Period (h)</span>
                                 <input type="text" x-model="mwatchForm.maxWindow" placeholder="24" style="width:50px">
@@ -2909,15 +2911,15 @@
         </div>
         <div class="config-section-body" x-show="toolsSections.memory" x-transition>
           <div style="font-size:13px;color:#c9d1d9;margin-bottom:10px">
-            Set per-container memory thresholds. <strong>Warn</strong> sends a Discord notification when memory exceeds the limit for the duration period. <strong>Restart</strong> restarts the container instead.
-            Restart rules can set a <strong>max</strong> count — if the rule triggers that many times within the time window (default 24h), the container is <strong>stopped</strong> instead of restarted.
-            Leave max empty or 0 for unlimited restarts.
+            Warn about, or restart, a container whose memory stays above a limit. The limit has to be exceeded at every check for the whole duration, so a short peak does not count.
+            <strong>Warn</strong> sends a notification, and again each duration while memory stays high. <strong>Restart</strong> restarts the container. <strong>Warn then restart</strong> warns first and restarts if memory is still above the limit one duration later.
+            Rules that restart can have a <strong>max</strong>: when the container has been restarted that many times within the period (24h by default), it is <strong>stopped</strong> instead. Leave max empty or 0 for no limit.
           </div>
           <div class="config-field">
             <span class="config-label">Pause all rules</span>
             <div class="config-toggle" :class="{ on: config.memoryPaused === 'true' }" @click="config.memoryPaused = config.memoryPaused === 'true' ? 'false' : 'true'; configDirty = true"></div>
           </div>
-          <div class="config-hint" x-show="config.memoryPaused === 'true'" style="color:#d29922">All memory rules are paused — no actions will trigger</div>
+          <div class="config-hint" x-show="config.memoryPaused === 'true'" style="color:#d29922">All memory rules are paused. Constat still measures, but does nothing.</div>
           <div class="config-field">
             <span class="config-label">Poll interval (sec)</span>
             <input type="text" class="config-input" style="max-width:100px" x-model="config.memoryPollInterval" @input="configDirty = true">
@@ -2953,13 +2955,14 @@
                 <template x-for="entry in group.rules" :key="entry.idx">
                   <div>
                     <template x-if="mwatchEditIdx !== entry.idx">
-                      <div style="display:flex;align-items:center;gap:10px;padding:4px 0" :style="group.rules.indexOf(entry) > 0 ? 'border-top:1px solid #21262d;margin-top:4px;padding-top:8px' : ''">
+                      <div style="display:flex;align-items:center;gap:10px;padding:4px 0" :style="group.rules.indexOf(entry) > 0 ? { borderTop: '1px solid #21262d', marginTop: '4px', paddingTop: '8px' } : {}">
                         <!-- Action + limit label -->
                         <div style="min-width:120px;flex-shrink:0">
-                          <span style="font-size:11px;font-weight:600" :style="entry.action === 'restart' ? 'color:#f85149' : 'color:#d29922'" x-text="entry.action === 'notify' ? 'warn' : entry.action"></span>
+                          <span style="font-size:11px;font-weight:600" :style="{ color: mwRestarts(entry.action) ? '#f85149' : '#d29922' }" x-text="mwActionText(entry.action)"></span>
                           <span style="font-size:11px;color:#c9d1d9;margin-left:2px">at <span x-text="formatLimit(entry.limit)"></span> <span style="color:#8b949e" x-text="entry.metric === 'process' ? 'process' : 'total'"></span></span>
                           <span x-show="entry.duration" style="font-size:10px;color:#8b949e;margin-left:4px" x-text="'(' + entry.duration + 's)'"></span>
                           <span x-show="entry.maxTriggers && parseInt(entry.maxTriggers) > 0" style="font-size:10px;color:#f85149;margin-left:4px" x-text="'stop after ' + entry.maxTriggers + 'x in ' + (entry.maxWindow || '24h').replace(/(\d+)h/, '$1h')"></span>
+                          <div x-show="mwProblem(entry.idx)" style="font-size:11px;color:#f85149;margin-top:2px" x-text="mwProblem(entry.idx)"></div>
                         </div>
                         <!-- Progress bar -->
                         <div style="flex:1;min-width:80px" x-show="group.container">
@@ -2972,9 +2975,9 @@
                         <!-- Percentage -->
                         <span x-show="group.container" style="font-size:11px;color:#8b949e;min-width:32px;text-align:right" x-text="memoryWatchPercentForEntry(group.container, entry).toFixed(0) + '%'"></span>
                         <!-- Timer warning -->
-                        <span x-show="mwatchElapsedSec(entry.name, entry.idx) >= 0"
+                        <span x-show="mwatchTimerText(entry.name, entry.idx, entry)"
                           style="font-size:11px;font-weight:600;min-width:60px"
-                          :style="entry.action === 'restart' ? 'color:#f85149' : 'color:#d29922'"
+                          :style="{ color: mwRestarts(entry.action) ? '#f85149' : '#d29922' }"
                           x-text="mwatchTimerText(entry.name, entry.idx, entry)">
                         </span>
                         <!-- Actions -->
@@ -2986,7 +2989,7 @@
                     </template>
                     <template x-if="mwatchEditIdx === entry.idx">
                       <div @click.stop style="margin-top:4px">
-                        <div style="font-size:10px;color:#8b949e;margin-bottom:6px" x-text="mwatchEditForm.action === 'warn' ? 'Send Discord notification when memory stays above the limit for the duration.' : 'Restart when memory stays above the limit for the duration. Optionally stop permanently after max restarts within the time window.'"></div>
+                        <div style="font-size:10px;color:#8b949e;margin-bottom:6px" x-text="mwFormHint(mwatchEditForm.action)"></div>
                         <div class="mwatch-inline-form" style="flex-wrap:wrap;gap:8px">
                           <div style="display:flex;flex-direction:column;gap:2px">
                             <span style="font-size:9px;color:#8b949e;text-transform:uppercase">Container</span>
@@ -3001,6 +3004,7 @@
                             <select x-model="mwatchEditForm.action">
                               <option value="warn">warn</option>
                               <option value="restart">restart</option>
+                                        <option value="warn-restart">warn then restart</option>
                             </select>
                           </div>
                           <div style="display:flex;flex-direction:column;gap:2px">
@@ -3014,13 +3018,13 @@
                             <span style="font-size:9px;color:#8b949e;text-transform:uppercase">Duration (s)</span>
                             <input type="text" x-model="mwatchEditForm.duration" placeholder="300" style="width:60px">
                           </div>
-                          <template x-if="mwatchEditForm.action === 'restart'">
+                          <template x-if="mwatchEditForm.action !== 'warn'">
                             <div style="display:flex;flex-direction:column;gap:2px">
                               <span style="font-size:9px;color:#8b949e;text-transform:uppercase">Max restarts</span>
                               <input type="text" x-model="mwatchEditForm.maxTriggers" placeholder="0" style="width:50px">
                             </div>
                           </template>
-                          <template x-if="mwatchEditForm.action === 'restart'">
+                          <template x-if="mwatchEditForm.action !== 'warn'">
                             <div style="display:flex;flex-direction:column;gap:2px">
                               <span style="font-size:9px;color:#8b949e;text-transform:uppercase">Period (h)</span>
                               <input type="text" x-model="mwatchEditForm.maxWindow" placeholder="24" style="width:50px">
@@ -6064,6 +6068,9 @@ function app() {
     // The figure a memory watch rule compares with its limit. Rules
     // without a metric were made against the total (docker stats).
     mwMem(c, mw) {
+      // c is null for a container that is not running; the bars that ask
+      // are hidden then, but Alpine still works out their width.
+      if (!c) return 0;
       if (mw && mw.metric === 'process') return c.memory || 0;
       return c.memoryTotal || c.memory || 0;
     },
@@ -6083,7 +6090,7 @@ function app() {
       let rule = null;
       for (const mw of this.config.memoryWatch) {
         if (mw.name !== c.name) continue;
-        if (!rule || mw.action === 'restart') rule = mw;
+        if (!rule || this.mwRestarts(mw.action)) rule = mw;
       }
       if (!rule) return -1;
       const limit = this.parseMemoryLimit(rule.limit);
@@ -6098,7 +6105,7 @@ function app() {
       for (let i = 0; i < this.config.memoryWatch.length; i++) {
         const mw = this.config.memoryWatch[i];
         if (mw.name !== c.name) continue;
-        if (!rule || mw.action === 'restart') { rule = mw; ruleIdx = i; }
+        if (!rule || this.mwRestarts(mw.action)) { rule = mw; ruleIdx = i; }
       }
       if (!rule) return '';
       const limit = this.parseMemoryLimit(rule.limit);
@@ -6106,17 +6113,8 @@ function app() {
       const pct = Math.round((this.mwMem(c, rule) / limit) * 100);
       // Check if currently exceeded and counting down
       const elapsed = this.mwatchElapsedSec(c.name, ruleIdx);
-      if (elapsed >= 0 && rule.action === 'restart') {
-        const remaining = this.mwatchEffectiveDuration(rule) - elapsed;
-        const maxT = parseInt(rule.maxTriggers) || 0;
-        let suffix = '';
-        if (maxT > 0) {
-          const key = c.name + ':' + ruleIdx;
-          const trigger = this.memTriggers[key];
-          suffix = ' (' + (trigger ? trigger.count : 0) + '/' + maxT + ')';
-        }
-        if (remaining <= 0) return 'Restarting\u2026' + suffix;
-        return this._fmtDuration(remaining) + ' restart' + suffix;
+      if (elapsed >= 0 && this.mwRestarts(rule.action)) {
+        return this.mwatchTimerText(c.name, ruleIdx, rule);
       }
       if (elapsed >= 0 && rule.action === 'warn') {
         return pct + '% warn';
@@ -6141,7 +6139,7 @@ function app() {
       for (let i = 0; i < this.config.memoryWatch.length; i++) {
         const mw = this.config.memoryWatch[i];
         if (mw.name !== c.name) continue;
-        if (!rule || mw.action === 'restart') { rule = mw; ruleIdx = i; }
+        if (!rule || this.mwRestarts(mw.action)) { rule = mw; ruleIdx = i; }
       }
       if (!rule) return 'color:#484f58';
       const limit = this.parseMemoryLimit(rule.limit);
@@ -6999,9 +6997,30 @@ function app() {
 
     mwatchElapsedSec(name, idx) {
       void this.mwatchTimerTick;
-      const since = this.mwatchExceededSince[name + ':' + idx];
-      if (!since) return -1;
-      return Math.floor((Date.now() - since) / 1000);
+      // The state comes from memory watch in the server (memTriggers).
+      const t = this.memTriggers[name + ':' + idx];
+      if (!t || !t.since || this.config?.memoryPaused === 'true') return -1;
+      return Math.max(0, Math.floor((Date.now() - t.since) / 1000));
+    },
+
+    mwRestarts(action) {
+      return action === 'restart' || action === 'warn-restart';
+    },
+
+    mwActionText(action) {
+      if (action === 'warn-restart') return 'warn then restart';
+      return action === 'notify' ? 'warn' : action;
+    },
+
+    mwFormHint(action) {
+      if (action === 'warn') return 'Send a notification when memory stays above the limit for the duration, and again each duration while it stays there.';
+      if (action === 'warn-restart') return 'Warn when memory stays above the limit for the duration, and restart if it is still above the limit one duration later. Optionally stop it after max restarts within the period.';
+      return 'Restart when memory stays above the limit for the duration. Optionally stop it after max restarts within the period.';
+    },
+
+    mwProblem(idx) {
+      const t = this.memTriggers[':' + idx];
+      return t && t.problem ? 'Not used: ' + t.problem : '';
     },
 
     mwatchEffectiveDuration(mw) {
@@ -7009,34 +7028,30 @@ function app() {
     },
 
     mwatchTimerText(name, idx, mw) {
+      void this.mwatchTimerTick;
+      const t = this.memTriggers[name + ':' + idx] || {};
+      const maxT = parseInt(mw.maxTriggers) || 0;
+      const restarts = this.mwRestarts(mw.action);
+      const count = restarts && maxT > 0 ? ' (' + (t.count || 0) + '/' + maxT + ')' : '';
+      if (t.busy) return 'Restarting\u2026' + count;
       const elapsed = this.mwatchElapsedSec(name, idx);
       if (elapsed < 0) {
-        // Not currently exceeded — but show trigger count if escalation is configured
-        const maxT = parseInt(mw.maxTriggers) || 0;
-        if (maxT > 0 && mw.action === 'restart') {
-          const key = name + ':' + idx;
-          const trigger = this.memTriggers[key];
-          if (trigger && trigger.count > 0) {
-            return trigger.count + '/' + trigger.max + ' restarts';
-          }
+        return restarts && maxT > 0 && t.count > 0 ? t.count + '/' + maxT + ' restarts' : '';
+      }
+      const dur = t.duration || this.mwatchEffectiveDuration(mw);
+      if (mw.action === 'warn-restart') {
+        if (t.warned && t.last) {
+          const left = dur - Math.floor((Date.now() - t.last) / 1000);
+          return 'Warned, ' + (left > 0 ? this._fmtDuration(left) + ' until restart' : 'restarting\u2026') + count;
         }
-        return '';
+        const left = dur - elapsed;
+        return left > 0 ? this._fmtDuration(left) + ' until warning' : 'Warning\u2026';
       }
       if (mw.action === 'restart') {
-        const remaining = this.mwatchEffectiveDuration(mw) - elapsed;
-        const maxT = parseInt(mw.maxTriggers) || 0;
-        let triggerInfo = '';
-        if (maxT > 0) {
-          const key = name + ':' + idx;
-          const trigger = this.memTriggers[key];
-          const count = trigger ? trigger.count : 0;
-          triggerInfo = ' (' + count + '/' + maxT + ')';
-        }
-        if (remaining <= -30) return 'Restart overdue \u2014 check backend';
-        if (remaining <= 0) return 'Restarting\u2026' + triggerInfo;
-        return this._fmtDuration(remaining) + ' until restart' + triggerInfo;
+        const left = dur - elapsed;
+        return (left > 0 ? this._fmtDuration(left) + ' until restart' : 'Restarting\u2026') + count;
       }
-      return 'Exceeded ' + this._fmtDuration(elapsed);
+      return 'Above the limit for ' + this._fmtDuration(elapsed);
     },
 
     _fmtDuration(secs) {
@@ -7418,25 +7433,6 @@ function app() {
                 c.diskWriteRate = live.diskWriteRate;
               }
             }
-          }
-          // Track memory watch threshold exceedance for live timers
-          if (this.config && this.config.memoryWatch && this.config.memoryPaused !== 'true') {
-            const now = Date.now();
-            for (let i = 0; i < this.config.memoryWatch.length; i++) {
-              const mw = this.config.memoryWatch[i];
-              const container = this.containers.find(ct => ct.name === mw.name && ct.state === 'running');
-              const key = mw.name + ':' + i;
-              if (!container) { delete this.mwatchExceededSince[key]; continue; }
-              const limit = this.parseMemoryLimit(mw.limit);
-              if (limit <= 0) continue;
-              if (this.mwMem(container, mw) >= limit) {
-                if (!this.mwatchExceededSince[key]) this.mwatchExceededSince[key] = now;
-              } else {
-                delete this.mwatchExceededSince[key];
-              }
-            }
-          } else if (this.config?.memoryPaused === 'true' && Object.keys(this.mwatchExceededSince).length > 0) {
-            this.mwatchExceededSince = {};
           }
           // Append live data point to chart every ~3s (matches SSE interval)
           if (this.expandedId && this.anyChartActive() && this.chartData && this.chartData.length > 0 && batch.containers) {

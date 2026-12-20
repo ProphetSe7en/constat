@@ -331,7 +331,7 @@ func (w *CPUWatch) over(r cpuRule, s *cpuState, now time.Time) {
 		w.save()
 		s.reset()
 		s.acted, s.warned, s.busy = false, false, true
-		text := fmt.Sprintf("Stopped after %d CPU restarts within %s: %s", r.maxRestarts, periodText(r.period), high)
+		text := fmt.Sprintf("Stopped after %s within %s: %s", fmt.Sprintf("%d %s", r.maxRestarts, plural(r.maxRestarts, "CPU restart", "CPU restarts")), periodText(r.period), high)
 		w.say(r, "stopped", avg, text)
 		safeGo("cpu-stop", func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)

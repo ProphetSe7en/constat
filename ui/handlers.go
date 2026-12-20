@@ -1236,8 +1236,8 @@ func (app *App) handleUpdateConfig(w http.ResponseWriter, r *http.Request) {
 			entry.Action = "warn"
 			config.MemoryWatch[i] = entry
 		}
-		if entry.Action != "warn" && entry.Action != "restart" {
-			writeError(w, 400, fmt.Sprintf("Invalid memory watch action '%s': must be 'warn' or 'restart'", entry.Action))
+		if entry.Action != "warn" && entry.Action != "restart" && entry.Action != "warn-restart" {
+			writeError(w, 400, fmt.Sprintf("Invalid memory watch action '%s': must be 'warn', 'restart' or 'warn-restart'", entry.Action))
 			return
 		}
 		if entry.Metric != "" && entry.Metric != "process" && entry.Metric != "total" {

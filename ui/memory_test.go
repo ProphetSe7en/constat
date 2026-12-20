@@ -1,10 +1,7 @@
 package main
 
 import (
-	"os"
-	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/docker/docker/api/types/container"
@@ -63,27 +60,6 @@ func TestMemoryWatchEntryMetricRoundTrip(t *testing.T) {
 		if got == nil || !reflect.DeepEqual(*got, entries[i]) {
 			t.Fatalf("round trip %d: %+v", i, got)
 		}
-	}
-}
-
-func TestWriteMemFile(t *testing.T) {
-	old := memUsagePath
-	memUsagePath = filepath.Join(t.TempDir(), "mem.tsv")
-	t.Cleanup(func() { memUsagePath = old })
-	sc := &StatsCollector{
-		latest: map[string]*ContainerLive{
-			"qbit": {Memory: 15 * gib / 10, MemoryTotal: 43 * gib / 10},
-			"gone": {Memory: 1, MemoryTotal: 2},
-		},
-		meta: map[string]*containerMeta{"gone": {State: "exited"}},
-	}
-	sc.writeMemFile()
-	data, err := os.ReadFile(memUsagePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.TrimSpace(string(data)); got != "qbit\t4617089843\t1610612736" {
-		t.Fatalf("file %q", got)
 	}
 }
 

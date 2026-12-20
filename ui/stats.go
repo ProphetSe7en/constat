@@ -3,11 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/docker/docker/api/types/container"
@@ -48,11 +48,17 @@ type ContainerLive struct {
 	Status      string  `json:"status,omitempty"` // transient status: stopped-health, stopped-mem
 }
 
-// MemTriggerCount tracks restart count vs max for a memory rule
+// MemTriggerCount is a memory watch rule's state for the web UI.
 type MemTriggerCount struct {
-	Count int    `json:"count"`
-	Max   int    `json:"max"`
-	Name  string `json:"name"`
+	Count    int    `json:"count"` // restarts within the rule's period
+	Max      int    `json:"max"`
+	Name     string `json:"name"`
+	Duration int    `json:"duration,omitempty"` // seconds above the limit before acting
+	Since    int64  `json:"since,omitempty"`    // unix ms, first poll above the limit
+	Last     int64  `json:"last,omitempty"`     // unix ms, last warning or restart
+	Warned   bool   `json:"warned,omitempty"`
+	Busy     bool   `json:"busy,omitempty"`
+	Problem  string `json:"problem,omitempty"`
 }
 
 // StatsBatch is the SSE payload sent to subscribers every 3s
@@ -206,6 +212,9 @@ type StatsCollector struct {
 	// resync asks for a look at the containers now instead of at the next
 	// tick, for example right after an update.
 	resync      chan struct{}
+	// memTriggers gives memory watch's rule state for the broadcast.
+	// Set once at start-up while Run is already going, hence atomic.
+	memTriggers atomic.Pointer[func() map[string]*MemTriggerCount]
 	mu          sync.RWMutex
 	docker      *client.Client
 	averages    map[string]*ContainerAvg    // keyed by container name
@@ -269,8 +278,6 @@ func (sc *StatsCollector) Run(ctx context.Context) {
 	persistTicker := time.NewTicker(5 * time.Minute)
 	defer persistTicker.Stop()
 
-	memFileTicker := time.NewTicker(15 * time.Second)
-	defer memFileTicker.Stop()
 
 	for {
 		select {
@@ -291,8 +298,6 @@ func (sc *StatsCollector) Run(ctx context.Context) {
 			sc.appendHistory()
 		case <-persistTicker.C:
 			sc.saveToDisk()
-		case <-memFileTicker.C:
-			sc.writeMemFile()
 		}
 	}
 }
@@ -565,11 +570,9 @@ func (sc *StatsCollector) broadcastLatest() {
 	}
 	sc.mu.RUnlock()
 
-	// Read memory trigger counts from bash (best-effort, non-blocking)
-	if raw, err := os.ReadFile("/config/mem_trigger_counts.json"); err == nil {
-		var triggers map[string]*MemTriggerCount
-		if json.Unmarshal(raw, &triggers) == nil && len(triggers) > 0 {
-			batch.MemTriggers = triggers
+	if f := sc.memTriggers.Load(); f != nil {
+		if t := (*f)(); len(t) > 0 {
+			batch.MemTriggers = t
 		}
 	}
 
@@ -606,26 +609,6 @@ func (sc *StatsCollector) appendHistory() {
 			sc.histDisk[name] = cur
 		}
 		rb.add(StatPoint{Time: now, CPU: live.CPU, Memory: live.Memory, MemTot: live.MemoryTotal, NetRx: live.NetRxRate, NetTx: live.NetTxRate, DiskR: dr, DiskW: dw})
-	}
-}
-
-// memUsagePath is where memory watch (constat.sh) reads current memory
-// use: one line per running container, "name<TAB>total<TAB>process" in
-// bytes. Rewritten every 15 s; the script treats an older file as missing.
-var memUsagePath = "/tmp/constat-mem.tsv"
-
-func (sc *StatsCollector) writeMemFile() {
-	sc.mu.RLock()
-	var b strings.Builder
-	for name, live := range sc.latest {
-		if m, ok := sc.meta[name]; ok && m.State != "" && m.State != "running" {
-			continue
-		}
-		fmt.Fprintf(&b, "%s\t%d\t%d\n", name, live.MemoryTotal, live.Memory)
-	}
-	sc.mu.RUnlock()
-	if err := atomicWriteFile(memUsagePath, []byte(b.String()), 0644); err != nil {
-		log.Printf("StatsCollector: write %s: %v", memUsagePath, err)
 	}
 }
 
@@ -819,6 +802,23 @@ func (sc *StatsCollector) GetLatest(name string) (*ContainerLive, bool) {
 	}
 	snapshot := *live // copy to avoid races
 	return &snapshot, true
+}
+
+// RunningMem returns the memory of a container that is running now, for
+// memory watch.
+func (sc *StatsCollector) RunningMem(name string) (memReading, bool) {
+	sc.mu.RLock()
+	defer sc.mu.RUnlock()
+	m, ok := sc.meta[name]
+	live, has := sc.latest[name]
+	if !ok || !has || m.State != "running" {
+		return memReading{}, false
+	}
+	total := live.MemoryTotal
+	if total == 0 {
+		total = live.Memory
+	}
+	return memReading{total: total, process: live.Memory, startedAt: m.StartedAt}, true
 }
 
 // RunningCPU returns the latest CPU figure (docker stats scale) of a

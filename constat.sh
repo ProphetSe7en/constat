@@ -39,14 +39,6 @@ RESTART_COOLDOWN="${RESTART_COOLDOWN:-300}"
 MAX_RESTARTS="${MAX_RESTARTS:-3}"
 SUMMARY_INTERVAL="${SUMMARY_INTERVAL:-21600}"  # 6 hours
 
-# Memory monitoring defaults
-MEMORY_PAUSED="${MEMORY_PAUSED:-false}"
-MEMORY_POLL_INTERVAL="${MEMORY_POLL_INTERVAL:-30}"
-MEMORY_DEFAULT_DURATION="${MEMORY_DEFAULT_DURATION:-300}"
-if [ -z "${MEMORY_WATCH+x}" ]; then MEMORY_WATCH=(); fi
-COLOR_MEMORY_WARN="${COLOR_MEMORY_WARN:-e67e22}"
-COLOR_MEMORY_CRIT="${COLOR_MEMORY_CRIT:-ed4245}"
-
 # Gotify defaults
 GOTIFY_ENABLED="${GOTIFY_ENABLED:-false}"
 GOTIFY_URL="${GOTIFY_URL:-}"
@@ -74,20 +66,7 @@ fi
 declare -a EVENT_BUFFER=()
 declare -A UNHEALTHY_CONTAINERS=()
 declare -A RECENTLY_STARTED=()
-declare -a MEM_RULE_NAME=()
-declare -a MEM_RULE_LIMIT=()
-declare -a MEM_RULE_ACTION=()
-declare -a MEM_RULE_DURATION=()
-declare -a MEM_RULE_MAX_TRIGGERS=()
-declare -a MEM_RULE_MAX_WINDOW=()
-declare -a MEM_RULE_METRIC=()
 QUIET_FILE="/tmp/constat-quiet.tsv"  # containers the web UI is updating right now
-MEM_USAGE_FILE="/tmp/constat-mem.tsv"  # written by the web UI's stats collector
-declare -A MEM_EXCEEDED_SINCE=()
-declare -A MEM_LAST_ACTION=()
-declare -A MEM_TRIGGER_TIMES=()
-LAST_MEM_POLL=0
-MEM_CONFIG_MTIME=""
 TIMER_PID=""
 EVENTS_PID=""
 RUNNING=true
@@ -236,402 +215,8 @@ network_parent_check() {
 }
 
 #=============================================================================
-# MEMORY MONITORING
+# UI EVENTS
 #=============================================================================
-parse_mem_limit() {
-    local val="${1,,}"  # lowercase
-    local num="${val%[gmk]}"
-    case "$val" in
-        *g) echo $(( ${num%.*} * 1073741824 )) ;;
-        *m) echo $(( ${num%.*} * 1048576 )) ;;
-        *k) echo $(( ${num%.*} * 1024 )) ;;
-        *)  echo "$num" ;;
-    esac
-}
-
-parse_docker_mem() {
-    local val="$1"
-    local num unit
-    num=$(echo "$val" | sed 's/[^0-9.]//g')
-    unit=$(echo "$val" | sed 's/[0-9.]//g')
-    case "$unit" in
-        GiB) awk "BEGIN {printf \"%.0f\", $num * 1073741824}" ;;
-        MiB) awk "BEGIN {printf \"%.0f\", $num * 1048576}" ;;
-        KiB) awk "BEGIN {printf \"%.0f\", $num * 1024}" ;;
-        B)   echo "${num%.*}" ;;
-        *)   echo "0" ;;
-    esac
-}
-
-format_mem() {
-    local bytes="$1"
-    if [ -z "$bytes" ] || [ "$bytes" -eq 0 ] 2>/dev/null; then
-        echo "0 B"
-    elif [ "$bytes" -ge 1073741824 ]; then
-        awk "BEGIN {printf \"%.2f GiB\", $bytes/1073741824}"
-    elif [ "$bytes" -ge 1048576 ]; then
-        awk "BEGIN {printf \"%.1f MiB\", $bytes/1048576}"
-    else
-        awk "BEGIN {printf \"%.0f KiB\", $bytes/1024}"
-    fi
-}
-
-format_duration() {
-    local secs="$1"
-    if [ "$secs" -ge 3600 ]; then
-        local h=$((secs / 3600))
-        local m=$(( (secs % 3600) / 60 ))
-        echo "${h}h ${m}m"
-    elif [ "$secs" -ge 60 ]; then
-        local m=$((secs / 60))
-        local s=$((secs % 60))
-        echo "${m}m ${s}s"
-    else
-        echo "${secs}s"
-    fi
-}
-
-parse_duration_to_seconds() {
-    local val="${1,,}"  # lowercase
-    local num="${val%[hms]}"
-    case "$val" in
-        *h) echo $(( ${num%.*} * 3600 )) ;;
-        *m) echo $(( ${num%.*} * 60 )) ;;
-        *s) echo "${num%.*}" ;;
-        *)  echo "${num%.*}" ;;
-    esac
-}
-
-reset_mem_timers_for() {
-    local target_name="$1"
-    local idx
-    for idx in "${!MEM_RULE_NAME[@]}"; do
-        if [ "${MEM_RULE_NAME[$idx]}" = "$target_name" ]; then
-            unset 'MEM_EXCEEDED_SINCE[rule_'"$idx"']'
-            unset 'MEM_LAST_ACTION[rule_'"$idx"']'
-        fi
-    done
-}
-
-# mem_metric_label IDX: words for what rule IDX measures.
-mem_metric_label() {
-    if [ "${MEM_RULE_METRIC[$1]}" = "process" ]; then echo "process memory"; else echo "total memory"; fi
-}
-
-parse_memory_watch() {
-    MEM_RULE_NAME=()
-    MEM_RULE_LIMIT=()
-    MEM_RULE_ACTION=()
-    MEM_RULE_DURATION=()
-    MEM_RULE_MAX_TRIGGERS=()
-    MEM_RULE_MAX_WINDOW=()
-    MEM_RULE_METRIC=()
-
-    [ ${#MEMORY_WATCH[@]} -eq 0 ] && return 0
-
-    local idx=0
-    for entry in "${MEMORY_WATCH[@]}"; do
-        IFS=':' read -r name limit action duration max_triggers max_window metric <<< "$entry"
-        if [ -z "$name" ] || [ -z "$limit" ] || [ -z "$action" ]; then
-            log "WARN: Invalid MEMORY_WATCH entry: $entry"
-            continue
-        fi
-        # Normalize: accept "notify" (legacy) or "warn"
-        if [ "$action" = "notify" ]; then action="warn"; fi
-        if [ "$action" != "warn" ] && [ "$action" != "restart" ]; then
-            log "WARN: Invalid action '$action' for $name (must be warn or restart), defaulting to warn"
-            action="warn"
-        fi
-        local limit_bytes
-        limit_bytes=$(parse_mem_limit "$limit")
-        MEM_RULE_NAME[$idx]="$name"
-        MEM_RULE_LIMIT[$idx]=$limit_bytes
-        MEM_RULE_ACTION[$idx]="$action"
-        MEM_RULE_DURATION[$idx]=${duration:-$MEMORY_DEFAULT_DURATION}
-        MEM_RULE_MAX_TRIGGERS[$idx]=${max_triggers:-0}
-        MEM_RULE_MAX_WINDOW[$idx]=${max_window:-24h}
-        # process = what the container's processes hold (anon + shmem);
-        # total = as docker stats shows. Rules without the field are total.
-        case "$metric" in
-            process) MEM_RULE_METRIC[$idx]="process" ;;
-            ""|total) MEM_RULE_METRIC[$idx]="total" ;;
-            *) log "WARN: Invalid metric '$metric' for $name (must be process or total), using total"
-               MEM_RULE_METRIC[$idx]="total" ;;
-        esac
-
-        local rule_info="$name, limit $(format_mem "$limit_bytes") $(mem_metric_label "$idx"), action $action, duration ${MEM_RULE_DURATION[$idx]}s"
-        if [ "${MEM_RULE_MAX_TRIGGERS[$idx]}" -gt 0 ] 2>/dev/null; then
-            rule_info+=", stop after ${MEM_RULE_MAX_TRIGGERS[$idx]} triggers in ${MEM_RULE_MAX_WINDOW[$idx]}"
-        fi
-        log "MEMORY: Rule $idx — $rule_info"
-        idx=$((idx + 1))
-    done
-}
-
-reload_memory_config() {
-    [ ! -f "$CONFIG_FILE" ] && return 0
-    local current_mtime
-    current_mtime=$(stat -c %Y "$CONFIG_FILE" 2>/dev/null) || return 0
-    [ "$current_mtime" = "$MEM_CONFIG_MTIME" ] && return 0
-    MEM_CONFIG_MTIME="$current_mtime"
-
-    # Save old rules for timer preservation
-    local -a OLD_RULE_NAME=("${MEM_RULE_NAME[@]}")
-    local -a OLD_RULE_LIMIT=("${MEM_RULE_LIMIT[@]}")
-    local -a OLD_RULE_ACTION=("${MEM_RULE_ACTION[@]}")
-    local -a OLD_RULE_DURATION=("${MEM_RULE_DURATION[@]}")
-    local -a OLD_RULE_METRIC=("${MEM_RULE_METRIC[@]}")
-
-    # Re-source config
-    source "$CONFIG_FILE"
-    MEMORY_PAUSED="${MEMORY_PAUSED:-false}"
-    MEMORY_POLL_INTERVAL="${MEMORY_POLL_INTERVAL:-30}"
-    MEMORY_DEFAULT_DURATION="${MEMORY_DEFAULT_DURATION:-300}"
-    if [ -z "${MEMORY_WATCH+x}" ]; then MEMORY_WATCH=(); fi
-
-    # Re-parse rules
-    parse_memory_watch
-
-    # Preserve timers for rules that haven't changed
-    local new_idx
-    for new_idx in "${!MEM_RULE_NAME[@]}"; do
-        local old_idx
-        for old_idx in "${!OLD_RULE_NAME[@]}"; do
-            if [ "${MEM_RULE_NAME[$new_idx]}" = "${OLD_RULE_NAME[$old_idx]}" ] &&
-               [ "${MEM_RULE_LIMIT[$new_idx]}" = "${OLD_RULE_LIMIT[$old_idx]}" ] &&
-               [ "${MEM_RULE_ACTION[$new_idx]}" = "${OLD_RULE_ACTION[$old_idx]}" ] &&
-               [ "${MEM_RULE_DURATION[$new_idx]}" = "${OLD_RULE_DURATION[$old_idx]}" ] &&
-               [ "${MEM_RULE_METRIC[$new_idx]}" = "${OLD_RULE_METRIC[$old_idx]}" ]; then
-                # Rule unchanged — migrate timers from old index to new index
-                local old_key="rule_${old_idx}" new_key="rule_${new_idx}"
-                if [ -n "${MEM_EXCEEDED_SINCE[$old_key]+x}" ]; then
-                    MEM_EXCEEDED_SINCE[$new_key]="${MEM_EXCEEDED_SINCE[$old_key]}"
-                fi
-                if [ -n "${MEM_LAST_ACTION[$old_key]+x}" ]; then
-                    MEM_LAST_ACTION[$new_key]="${MEM_LAST_ACTION[$old_key]}"
-                fi
-                break
-            fi
-        done
-    done
-
-    # Clean up timers for rules that no longer exist
-    local key
-    for key in "${!MEM_EXCEEDED_SINCE[@]}"; do
-        local idx="${key#rule_}"
-        [ -z "${MEM_RULE_NAME[$idx]+x}" ] && unset "MEM_EXCEEDED_SINCE[$key]"
-    done
-    for key in "${!MEM_LAST_ACTION[@]}"; do
-        local idx="${key#rule_}"
-        [ -z "${MEM_RULE_NAME[$idx]+x}" ] && unset "MEM_LAST_ACTION[$key]"
-    done
-
-    log "MEMORY: Config reloaded — ${#MEM_RULE_NAME[@]} rules, paused=$MEMORY_PAUSED, poll=${MEMORY_POLL_INTERVAL}s"
-}
-
-memory_check() {
-    reload_memory_config
-    [ "$MEMORY_PAUSED" = "true" ] && return 0
-    [ ${#MEM_RULE_NAME[@]} -eq 0 ] && return 0
-
-    # Self-rate-limit
-    local now
-    now=$(date +%s)
-    if [ $((now - LAST_MEM_POLL)) -lt "$MEMORY_POLL_INTERVAL" ]; then
-        return 0
-    fi
-    LAST_MEM_POLL=$now
-
-    # Usage maps: container name → bytes. total = as docker stats shows;
-    # process = anon + shmem. The web UI's stats collector writes both
-    # every 15 s. If that file is missing or stale, fall back to one
-    # docker stats call, which only gives the total.
-    local -A usage_total=() usage_process=()
-    local have_process=false file_mtime
-    file_mtime=$(stat -c %Y "$MEM_USAGE_FILE" 2>/dev/null || echo 0)
-    if [ $((now - file_mtime)) -le 60 ]; then
-        local cname total process
-        while IFS=$'\t' read -r cname total process; do
-            [ -z "$cname" ] && continue
-            usage_total[$cname]=$total
-            usage_process[$cname]=$process
-        done < "$MEM_USAGE_FILE"
-        have_process=true
-    else
-        local stats_output
-        stats_output=$(timeout 5 docker stats --no-stream --format '{{.Name}}\t{{.MemUsage}}' 2>/dev/null) || {
-            log "WARN: docker stats timed out or failed"
-            return 0
-        }
-        while IFS=$'\t' read -r cname memusage; do
-            [ -z "$cname" ] && continue
-            local usage_str="${memusage%% / *}"
-            usage_total[$cname]=$(parse_docker_mem "$usage_str")
-        done <<< "$stats_output"
-    fi
-
-    # Iterate all rules by index
-    local idx
-    for idx in "${!MEM_RULE_NAME[@]}"; do
-        local name="${MEM_RULE_NAME[$idx]}"
-        local limit_bytes=${MEM_RULE_LIMIT[$idx]}
-        local duration=${MEM_RULE_DURATION[$idx]}
-        local rule_key="rule_${idx}"
-
-        being_updated "$name" && continue
-        if [ "${MEM_RULE_METRIC[$idx]}" = "process" ] && [ "$have_process" != "true" ]; then
-            # No process figure this round (web UI not writing yet):
-            # leave the rule and its timer as they are.
-            continue
-        fi
-        local present=false usage_bytes=0
-        if [ "${MEM_RULE_METRIC[$idx]}" = "process" ]; then
-            [ -n "${usage_process[$name]+x}" ] && present=true && usage_bytes=${usage_process[$name]}
-        else
-            [ -n "${usage_total[$name]+x}" ] && present=true && usage_bytes=${usage_total[$name]}
-        fi
-
-        # Check if container exists in stats
-        if [ "$present" != "true" ]; then
-            # Container not running — reset timer if set
-            if [ -n "${MEM_EXCEEDED_SINCE[$rule_key]}" ]; then
-                log "MEMORY: Rule $idx ($name) — container absent from stats (stopped?), timer reset"
-                unset 'MEM_EXCEEDED_SINCE[$rule_key]'
-            fi
-            continue
-        fi
-
-        if [ "$usage_bytes" -ge "$limit_bytes" ]; then
-            # Over threshold — mark first time if not already marked
-            if [ -z "${MEM_EXCEEDED_SINCE[$rule_key]}" ]; then
-                MEM_EXCEEDED_SINCE[$rule_key]=$now
-                log "MEMORY: Rule $idx ($name) exceeded threshold — $(format_mem "$usage_bytes") $(mem_metric_label "$idx") / $(format_mem "$limit_bytes")"
-            fi
-
-            local exceeded_since=${MEM_EXCEEDED_SINCE[$rule_key]}
-            local elapsed=$((now - exceeded_since))
-
-            if [ "$elapsed" -ge "$duration" ]; then
-                # Gate repeat actions: only fire if duration has passed since last action
-                local last_action=${MEM_LAST_ACTION[$rule_key]:-0}
-                local since_last=$((now - last_action))
-                if [ "$last_action" -eq 0 ] || [ "$since_last" -ge "$duration" ]; then
-                    memory_action_rule "$idx" "$usage_bytes" "$limit_bytes" "$elapsed"
-                fi
-            fi
-        else
-            # Below threshold — reset timers and notify recovery
-            if [ -n "${MEM_EXCEEDED_SINCE[$rule_key]}" ]; then
-                local exceeded_since=${MEM_EXCEEDED_SINCE[$rule_key]}
-                local elapsed=$((now - exceeded_since))
-                local usage_fmt limit_fmt
-                usage_fmt="$(format_mem "$usage_bytes") $(mem_metric_label "$idx")"
-                limit_fmt=$(format_mem "$limit_bytes")
-                log "MEMORY: Rule $idx ($name) dropped below threshold — $usage_fmt / $limit_fmt after $(format_duration "$elapsed"), timer reset"
-                # Only send recovery if we actually fired at least one action
-                if [ -n "${MEM_LAST_ACTION[$rule_key]}" ]; then
-                    send_memory_discord "$name" "$usage_fmt" "$limit_fmt" "$elapsed" "recovered" "Memory returned to normal"
-                    emit_ui_event "$name" "memory" "recovered" "$usage_fmt / $limit_fmt — after $(format_duration "$elapsed")"
-                fi
-                unset 'MEM_EXCEEDED_SINCE[$rule_key]'
-                unset 'MEM_LAST_ACTION[$rule_key]'
-            fi
-        fi
-    done
-}
-
-_write_mem_trigger_counts() {
-    # Write current trigger counts to JSON for UI consumption
-    local json="{"
-    local first=true
-    for idx in "${!MEM_RULE_NAME[@]}"; do
-        local max_t=${MEM_RULE_MAX_TRIGGERS[$idx]:-0}
-        [ "$max_t" -le 0 ] 2>/dev/null && continue
-        local trigger_key="rule_${idx}"
-        local now
-        now=$(date +%s)
-        local window_secs
-        window_secs=$(parse_duration_to_seconds "${MEM_RULE_MAX_WINDOW[$idx]:-24h}")
-        local cutoff=$((now - window_secs))
-        local count=0
-        IFS=',' read -ra times <<< "${MEM_TRIGGER_TIMES[$trigger_key]}"
-        for t in "${times[@]}"; do
-            [ -z "$t" ] && continue
-            [ "$t" -ge "$cutoff" ] && count=$((count + 1))
-        done
-        $first || json+=","
-        first=false
-        json+="\"${MEM_RULE_NAME[$idx]}:${idx}\":{\"count\":$count,\"max\":$max_t,\"name\":\"${MEM_RULE_NAME[$idx]}\"}"
-    done
-    json+="}"
-    echo "$json" > /config/mem_trigger_counts.json 2>/dev/null || true
-}
-
-memory_action_rule() {
-    local idx="$1" usage="$2" limit="$3" elapsed="$4"
-    local name="${MEM_RULE_NAME[$idx]}"
-    local action="${MEM_RULE_ACTION[$idx]}"
-    local max_triggers=${MEM_RULE_MAX_TRIGGERS[$idx]:-0}
-    local max_window="${MEM_RULE_MAX_WINDOW[$idx]:-24h}"
-    local usage_fmt limit_fmt
-    usage_fmt="$(format_mem "$usage") $(mem_metric_label "$idx")"
-    limit_fmt=$(format_mem "$limit")
-
-    if [ "$action" = "restart" ]; then
-        # Check escalation: stop instead of restart if max triggers reached
-        if [ "$max_triggers" -gt 0 ] 2>/dev/null; then
-            local now
-            now=$(date +%s)
-            local window_secs
-            window_secs=$(parse_duration_to_seconds "$max_window")
-            local cutoff=$((now - window_secs))
-            local trigger_key="rule_${idx}"
-
-            # Count recent triggers within window
-            local count=0
-            local kept=()
-            IFS=',' read -ra times <<< "${MEM_TRIGGER_TIMES[$trigger_key]}"
-            for t in "${times[@]}"; do
-                [ -z "$t" ] && continue
-                if [ "$t" -ge "$cutoff" ]; then
-                    count=$((count + 1))
-                    kept+=("$t")
-                fi
-            done
-
-            if [ "$count" -ge "$max_triggers" ]; then
-                log "MEMORY: Rule $idx — stopping $name — $max_triggers restarts within $max_window without sustained recovery"
-                docker stop "$name" > /dev/null 2>&1 &
-                send_memory_discord "$name" "$usage_fmt" "$limit_fmt" "$elapsed" "blocked" "Container stopped after $max_triggers memory restarts within $max_window"
-                emit_ui_event "$name" "memory" "stopped" "Stopped after $max_triggers memory restarts within $max_window ($usage_fmt / $limit_fmt)"
-                MEM_TRIGGER_TIMES[$trigger_key]=""
-                MEM_LAST_ACTION["rule_${idx}"]=$(date +%s)
-                _write_mem_trigger_counts
-                return
-            fi
-
-            # Record this trigger
-            kept+=("$now")
-            MEM_TRIGGER_TIMES[$trigger_key]=$(IFS=','; echo "${kept[*]}")
-            # Write trigger counts to file for UI
-            _write_mem_trigger_counts
-        fi
-
-        log "MEMORY: Rule $idx — restarting $name — $usage_fmt / $limit_fmt (exceeded for $(format_duration "$elapsed"))"
-        log "Restarting $name (memory rule)"
-        docker restart "$name" > /dev/null 2>&1 &
-        send_memory_discord "$name" "$usage_fmt" "$limit_fmt" "$elapsed" "restart" "Container restarted (exceeded $limit_fmt for $(format_duration "$elapsed"))"
-    else
-        log "MEMORY: Rule $idx — warn for $name — $usage_fmt / $limit_fmt (exceeded for $(format_duration "$elapsed"))"
-        send_memory_discord "$name" "$usage_fmt" "$limit_fmt" "$elapsed" "warn" "Warning: exceeded $limit_fmt for $(format_duration "$elapsed")"
-    fi
-
-    MEM_LAST_ACTION["rule_${idx}"]=$(date +%s)
-
-    # Emit event to web UI
-    emit_ui_event "$name" "memory" "$action" "$usage_fmt / $limit_fmt — $(format_duration "$elapsed")"
-}
-
 emit_ui_event() {
     local container="$1" type="$2" action="$3" detail="$4"
     curl -sS -X POST "http://localhost:7890/api/events" \
@@ -639,67 +224,6 @@ emit_ui_event() {
         -d "$(jq -n --arg c "$container" --arg t "$type" --arg a "$action" --arg d "$detail" \
             '{container:$c, type:$t, action:$a, detail:$d}')" \
         > /dev/null 2>&1 || true
-}
-
-send_memory_discord() {
-    [ "$ENABLE_DISCORD" != "true" ] && return 0
-    [ -z "$DISCORD_WEBHOOK_HEALTH" ] && return 0
-
-    local name="$1" usage="$2" limit="$3" elapsed="$4" severity="$5" status_msg="$6"
-
-    local color_hex title
-    case "$severity" in
-        warn)      color_hex="$COLOR_MEMORY_WARN"; title="Memory Warning" ;;
-        restart)   color_hex="$COLOR_MEMORY_CRIT"; title="Memory Restart" ;;
-        blocked)   color_hex="$COLOR_MEMORY_CRIT"; title="Memory Alert — restart blocked" ;;
-        recovered) color_hex="$COLOR_RECOVERED";    title="Memory Recovered" ;;
-    esac
-
-    local color_dec=$((16#$color_hex))
-    local ts
-    ts=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
-    local elapsed_fmt
-    elapsed_fmt=$(format_duration "$elapsed")
-
-    local payload
-    payload=$(jq -n \
-        --arg bot "$BOT_NAME" \
-        --arg title "$title" \
-        --arg name "$name" \
-        --arg usage "$usage" \
-        --arg limit "$limit" \
-        --arg elapsed "$elapsed_fmt" \
-        --arg status "$status_msg" \
-        --arg footer "Constat v${CONSTAT_VERSION} by ProphetSe7en" \
-        --arg ts "$ts" \
-        --argjson color "$color_dec" \
-        '{
-            username: $bot,
-            embeds: [{
-                author: {name: ("⚠ " + $bot + ": " + $title)},
-                color: $color,
-                fields: [
-                    {name: "Container", value: $name, inline: true},
-                    {name: "Usage / Limit", value: ($usage + " / " + $limit), inline: true},
-                    {name: "Exceeded for", value: $elapsed, inline: true},
-                    {name: "Action", value: $status, inline: false}
-                ],
-                footer: {text: $footer},
-                timestamp: $ts
-            }]
-        }')
-
-    curl -sS -X POST "$DISCORD_WEBHOOK_HEALTH" -H "Content-Type: application/json" -d "$payload" > /dev/null 2>&1 || true
-    log "Discord: Health — $title ($name)"
-
-    # Gotify notification for memory events
-    local gotify_priority=5
-    case "$severity" in
-        restart|blocked) gotify_priority=8 ;;
-        warn)            gotify_priority=5 ;;
-        recovered)       gotify_priority=3 ;;
-    esac
-    send_gotify "$BOT_NAME: $title" "**$name** — $status_msg ($usage / $limit)" "$gotify_priority"
 }
 
 #=============================================================================
@@ -902,18 +426,7 @@ log "Constat starting..."
 log "Batch window: ${BATCH_WINDOW}s | Exclude: ${EXCLUDE_CONTAINERS}"
 log "Restart label: ${RESTART_LABEL} | Cooldown: ${RESTART_COOLDOWN}s | Max: ${MAX_RESTARTS}"
 
-# Parse memory watch config
-MEM_CONFIG_MTIME=$(stat -c %Y "$CONFIG_FILE" 2>/dev/null || echo "")
-parse_memory_watch
-if [ ${#MEM_RULE_NAME[@]} -gt 0 ]; then
-    if [ "$MEMORY_PAUSED" = "true" ]; then
-        log "Memory monitoring: PAUSED (${#MEM_RULE_NAME[@]} rules defined, actions suspended)"
-    else
-        log "Memory monitoring: ON (poll ${MEMORY_POLL_INTERVAL}s, default duration ${MEMORY_DEFAULT_DURATION}s, ${#MEM_RULE_NAME[@]} rules)"
-    fi
-else
-    log "Memory monitoring: no rules defined"
-fi
+# Memory watch runs in the web UI (Go), next to CPU watch.
 
 # Startup scan
 log_summary
@@ -923,23 +436,19 @@ LAST_SUMMARY=$(date +%s)
 while $RUNNING; do
     log "Connecting to Docker event stream..."
 
-    # Read timeout: use shortest of SUMMARY_INTERVAL, MEMORY_POLL_INTERVAL, and NET_PARENT_POLL_INTERVAL
+    # Read timeout: use the shorter of SUMMARY_INTERVAL and NET_PARENT_POLL_INTERVAL
     READ_TIMEOUT="$SUMMARY_INTERVAL"
-    if [ ${#MEM_RULE_NAME[@]} -gt 0 ] && [ "$MEMORY_PAUSED" != "true" ] && [ "$MEMORY_POLL_INTERVAL" -lt "$READ_TIMEOUT" ]; then
-        READ_TIMEOUT="$MEMORY_POLL_INTERVAL"
-    fi
     if [ "$NET_PARENT_POLL_INTERVAL" -lt "$READ_TIMEOUT" ]; then
         READ_TIMEOUT="$NET_PARENT_POLL_INTERVAL"
     fi
 
     while read -r -t "$READ_TIMEOUT" event || {
-        # read timed out — check periodic summary + memory
+        # read timed out, check periodic summary
         now_s=$(date +%s)
         if [ $((now_s - LAST_SUMMARY)) -ge "$SUMMARY_INTERVAL" ]; then
             log_summary
             LAST_SUMMARY=$now_s
         fi
-        memory_check
         network_parent_check
         continue
     }; do
@@ -949,7 +458,6 @@ while $RUNNING; do
             log_summary
             LAST_SUMMARY=$now_s
         fi
-        memory_check
         network_parent_check
 
         # Parse event
@@ -997,7 +505,6 @@ while $RUNNING; do
                 done
                 EVENT_BUFFER=("${cleaned[@]}")
                 EVENT_BUFFER+=("state|Stopped|$COLOR_STOPPED|$name running → exited")
-                reset_mem_timers_for "$name"
                 log "EVENT: $name stopped ($image)"
                 LAST_NET_PARENT_POLL=0  # force network parent check
                 reset_timer
@@ -1035,7 +542,6 @@ while $RUNNING; do
                     esac
                 done
                 EVENT_BUFFER=("${cleaned[@]}")
-                reset_mem_timers_for "$name"
                 EVENT_BUFFER+=("state|Restarted|$COLOR_RESTARTING|$name restarted")
                 log "EVENT: $name restarted ($image)"
                 reset_timer

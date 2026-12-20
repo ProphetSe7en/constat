@@ -124,6 +124,10 @@ func main() {
 	go app.parentWatch.Run(ctx)
 	app.cpuWatch = NewCPUWatch(app)
 	go app.cpuWatch.Run(ctx)
+	app.memWatch = NewMemoryWatch(app)
+	memTriggers := app.memWatch.Triggers
+	app.stats.memTriggers.Store(&memTriggers)
+	go app.memWatch.Run(ctx)
 
 	// Stats-history cleanup: phantom containers (transient one-shots with
 	// auto-generated names like `admiring_hofstadter`, left behind when
@@ -513,6 +517,7 @@ type App struct {
 	// network back.
 	parentWatch *ParentWatch
 	cpuWatch    *CPUWatch
+	memWatch    *MemoryWatch
 	unraid   bool // the Docker host runs Unraid
 	// imageWork is held by whatever pulls or deletes images, so cleanup
 	// never removes an image an update is about to use.

@@ -81,31 +81,40 @@ MAX_RESTARTS="3"
 
 #=== MEMORY MONITORING =======================================================#
 # Monitor container memory usage and take action when thresholds are exceeded.
-# No Docker labels or --memory flags needed — all config lives here.
+# No Docker labels or --memory flags needed; all config lives here.
 
 # Pause all memory rules (rules still visible but won't trigger actions)
 MEMORY_PAUSED="false"
 
-# Seconds between memory polls (docker stats call)
+# Seconds between memory checks
 MEMORY_POLL_INTERVAL="30"
 
 # Seconds memory must stay above threshold before action (default: 5 min)
 MEMORY_DEFAULT_DURATION="300"
 
-# Per-container watch list: "name:limit:action[:duration[:maxTriggers[:maxWindow]]]"
-#   name        — container name (must match docker ps)
-#   limit       — threshold (512m, 1g, 2g, 4g, 1500m)
-#   action      — "warn" (alert only) or "restart" (graceful restart + alert)
-#   duration    — optional seconds above threshold before action (default: MEMORY_DEFAULT_DURATION)
-#   maxTriggers — optional: stop container after this many restarts (0 = no limit)
-#   maxWindow   — optional: time window for maxTriggers (e.g. 24h, 12h, 1h — default: 24h)
+# Per-container watch list:
+#   "name:limit:action[:duration[:maxTriggers[:maxWindow[:metric]]]]"
+#   name        - container name (must match docker ps)
+#   limit       - threshold (512m, 1g, 1.5g, 4g)
+#   action      - "warn" (alert, repeated each duration while high),
+#                 "restart" (graceful restart + alert) or "warn-restart"
+#                 (alert first, restart if still high one duration later)
+#   duration    - optional seconds above threshold before action
+#                 (default: MEMORY_DEFAULT_DURATION)
+#   maxTriggers - optional: stop the container after this many restarts
+#                 within maxWindow (0 = no limit)
+#   maxWindow   - optional: time window for maxTriggers (e.g. 24h, 12h; default 24h)
+#   metric      - optional: "process" (what the container's programs use)
+#                 or "total" (as docker stats shows, with file cache and
+#                 kernel memory). Empty means total.
 #
 # Examples:
 #   MEMORY_WATCH=(
 #       "plex:4g:restart"
 #       "radarr:2g:warn"
-#       "qBit-tv:15g:restart:300:3:24h"  # restart, stop after 3x in 24h
-#       "qBit-movies:3g:restart:600"
+#       "qBit-tv:15g:restart:300:3:24h"       # restart, stop after 3x in 24h
+#       "qBit-movies:3g:warn-restart:600"
+#       "sonarr:1g:warn::::process"           # process memory
 #   )
 MEMORY_WATCH=()
 
