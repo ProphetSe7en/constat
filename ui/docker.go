@@ -75,7 +75,7 @@ func (app *App) ListContainers(ctx context.Context) ([]Container, error) {
 			return false
 		}
 		n := strings.TrimPrefix(c.Names[0], "/")
-		return n == unraidHelper || isSwapName(n) && app.updater.Works(n)
+		return n == unraidHelper || n == unraidDisksHelper || isSwapName(n) && app.updater.Works(n)
 	})
 
 	containers := make([]Container, len(raw))

@@ -296,6 +296,39 @@
   .port-badge { display: inline-block; margin-left: 6px; font-size: 10px; padding: 1px 6px; border-radius: 10px; border: 1px solid #30363d; color: #8b949e; white-space: nowrap; font-family: inherit; }
   .port-badge.conflict { border-color: rgba(240,136,62,.5); color: #f0883e; }
   .ports-empty { color: #484f58; padding: 30px; text-align: center; }
+  .disks-view { padding: 4px 16px 24px; }
+  .disks-note { font-size: 12px; color: #8b949e; margin: 6px 0 10px; max-width: 900px; }
+  .disks-problem { color: #f0883e; }
+  .disks-table { width: 100%; max-width: 1000px; border-collapse: collapse; margin-top: 4px; }
+  .disks-table th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: #8b949e; padding: 8px 12px; border-bottom: 1px solid #21262d; white-space: nowrap; }
+  .disks-table th.num, .disks-table td.num { text-align: right; }
+  .disks-table td { padding: 7px 12px; border-bottom: 1px solid #161b22; font-size: 13px; color: #c9d1d9; vertical-align: middle; }
+  .disk-group-row td { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: #8b949e; padding: 14px 12px 4px; border-bottom: 1px solid #21262d; }
+  .disk-row { cursor: pointer; }
+  .disk-row:hover td, .disk-row.open td { background: #161b22; }
+  .disk-row.standby td { color: #6e7681; }
+  .disk-name { font-weight: 500; white-space: nowrap; }
+  .disk-dev { font-size: 11px; color: #8b949e; font-weight: 400; margin-left: 6px; font-family: 'SFMono-Regular', Consolas, monospace; }
+  .disk-model { color: #8b949e; white-space: nowrap; }
+  .disk-size { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .disk-state { white-space: nowrap; }
+  .disk-spin { font-size: 12px; color: #8b949e; }
+  .disk-spin.on { color: #3fb950; }
+  .disk-temp { font-size: 12px; color: #8b949e; margin-left: 8px; font-variant-numeric: tabular-nums; }
+  .disk-read, .disk-write { font-family: 'SFMono-Regular', Consolas, monospace; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .disk-read { color: #39c5cf; }
+  .disk-write { color: #f0883e; }
+  .disk-row.standby .disk-read, .disk-row.standby .disk-write { color: #6e7681; }
+  .disk-busy { white-space: nowrap; width: 180px; }
+  .disk-bar { display: inline-block; width: 90px; height: 6px; background: #21262d; border-radius: 3px; overflow: hidden; vertical-align: middle; }
+  .disk-bar > span { display: block; height: 100%; border-radius: 3px; }
+  .disk-busy-num { font-size: 12px; color: #8b949e; margin-left: 8px; font-variant-numeric: tabular-nums; display: inline-block; width: 34px; text-align: right; }
+  .disk-chart-row td { background: #0d1117; padding: 10px 12px 14px; cursor: default; }
+  .disk-chart-head { display: flex; align-items: center; gap: 4px; margin-bottom: 8px; }
+  .disk-chart-title { font-size: 12px; color: #8b949e; margin-right: auto; }
+  .disk-time-labels { display: flex; justify-content: space-between; font-size: 10px; color: #484f58; margin: 4px 0 0 64px; }
+  .disk-note-legend { font-size: 11px; color: #8b949e; margin: 6px 0 0 64px; }
+  @media (max-width: 700px) { .disks-hide-narrow { display: none; } .disk-bar { width: 50px; } .disk-busy { width: auto; } }
   .pw-view { padding: 4px 16px 24px; max-width: 1100px; }
   .pw-banner { font-size: 13px; color: #c9d1d9; padding: 10px 14px; border: 1px solid #30363d; border-radius: 8px; background: #161b22; margin: 8px 0 14px; line-height: 1.5; }
   .pw-banner.on { border-color: rgba(35,134,54,.6); background: rgba(35,134,54,.07); }
@@ -1292,6 +1325,7 @@
     <div class="tab" :class="{ active: activeTab === 'events' }" @click="switchTab('events')">Events</div>
     <div class="tab" x-show="!mobileView" :class="{ active: activeTab === 'sequences' }" @click="switchTab('sequences')">Sequences</div>
     <div class="tab" x-show="!mobileView" :class="{ active: activeTab === 'network' }" @click="switchTab('network')">Network</div>
+    <div class="tab" x-show="!config || config.disksEnabled !== 'false'" :class="{ active: activeTab === 'disks' }" @click="switchTab('disks')">Disks</div>
     <div class="tab" x-show="!mobileView" :class="{ active: activeTab === 'tools' }" @click="switchTab('tools')">Tools</div>
     <div class="tab" x-show="!mobileView" :class="{ active: activeTab === 'config' }" @click="switchTab('config')">Config</div>
   </div>
@@ -2899,6 +2933,113 @@
   </div>
 
   <!-- Tools Tab -->
+  <!-- Disks: load per physical disk -->
+  <div x-show="activeTab === 'disks'" x-cloak>
+    <div class="disks-view">
+      <div class="loading" x-show="!diskData">Loading disks...</div>
+      <template x-if="diskData">
+        <div>
+          <p class="disks-note" x-show="diskData.unraid && diskData.readAt">
+            Names, spin status and temperature come from Unraid, last read <span x-text="diskReadAgo()"></span>.
+            Reads and writes are measured on each physical disk. A write to an array disk is also a write on parity.
+          </p>
+          <p class="disks-note disks-problem" x-show="diskData.unraid && diskData.problem">
+            Constat could not read the disk names from Unraid, so disks are shown by device: <span x-text="diskData.problem"></span>
+          </p>
+          <p class="disks-note" x-show="!diskData.unraid">Reads and writes on each physical disk of this server.</p>
+          <div class="ports-empty" x-show="diskData.disks.length === 0">No disks found.</div>
+          <table class="disks-table" x-show="diskData.disks.length > 0">
+            <thead>
+              <tr>
+                <th>Disk</th>
+                <th class="disks-hide-narrow">Model</th>
+                <th class="disks-hide-narrow">Size</th>
+                <th>State</th>
+                <th class="num">Read</th>
+                <th class="num">Write</th>
+                <th>Busy</th>
+              </tr>
+            </thead>
+            <template x-for="item in diskRows()" :key="item.key">
+              <tbody>
+                <template x-if="item.group"><tr class="disk-group-row"><td colspan="7" x-text="item.group"></td></tr></template>
+                <template x-if="item.d">
+                  <tr class="disk-row" :class="{ open: diskOpen === item.d.id, standby: item.d.spin === 'standby' }" @click="toggleDisk(item.d)" :title="diskOpen === item.d.id ? 'Hide history' : 'Show history'">
+                    <td class="disk-name">
+                      <span x-text="item.d.name"></span>
+                      <span class="disk-dev" x-show="item.d.name !== item.d.dev" x-text="item.d.dev"></span>
+                    </td>
+                    <td class="disks-hide-narrow disk-model" x-text="item.d.model || '-'"></td>
+                    <td class="disks-hide-narrow disk-size" x-text="diskSize(item.d.size)"></td>
+                    <td class="disk-state">
+                      <template x-if="item.d.spin === 'standby'"><span class="disk-spin off" title="Spun down when Unraid last looked, and no reads or writes since.">Spun down</span></template>
+                      <template x-if="item.d.spin === 'active'"><span class="disk-spin on">Spinning</span></template>
+                      <template x-if="!item.d.spin"><span class="disk-spin" x-text="item.d.ssd ? 'SSD' : ''"></span></template>
+                      <span class="disk-temp" x-show="item.d.temp >= 0" x-text="item.d.temp + ' °C'"></span>
+                    </td>
+                    <td class="num disk-read" x-text="diskRate(item.d.read)"></td>
+                    <td class="num disk-write" x-text="diskRate(item.d.write)"></td>
+                    <td class="disk-busy" :title="'Busy ' + Math.round(item.d.busy) + '% of the time: the share of time the disk had reads or writes waiting.'">
+                      <span class="disk-bar"><span :style="{ width: Math.min(item.d.busy, 100) + '%', background: diskBusyColor(item.d.busy) }"></span></span>
+                      <span class="disk-busy-num" x-text="Math.round(item.d.busy) + '%'"></span>
+                    </td>
+                  </tr>
+                </template>
+                <template x-if="item.d && diskOpen === item.d.id">
+                    <tr class="disk-chart-row"><td colspan="7">
+                      <div class="disk-chart-head">
+                        <span class="disk-chart-title" x-text="item.d.name + (item.d.model ? ' · ' + item.d.model : '')"></span>
+                        <template x-for="r in ['1h','6h','24h','3d','7d']" :key="'dr-'+r">
+                          <button class="chart-range-btn" :class="{ active: diskRange === r }" @click.stop="diskRange = r; fetchDiskHistory()" x-text="r"></button>
+                        </template>
+                      </div>
+                      <div class="loading" x-show="diskHistLoading && !diskHist">Loading history...</div>
+                      <div class="disks-note" x-show="diskHist && diskHist.length < 2">Not enough history yet. A point is added every 30 seconds.</div>
+                      <div x-show="diskHist && diskHist.length >= 2" style="position:relative" @mouseleave="diskHover = -1">
+                        <div style="display:flex;align-items:stretch;height:130px">
+                          <div style="width:64px;flex-shrink:0;position:relative">
+                            <template x-for="tick in diskScale().ticks" :key="'dk-'+tick.label">
+                              <span class="y-label" :style="{ top: chartTickTop(tick.fraction) + '%', color: '#8b949e' }" x-text="tick.label"></span>
+                            </template>
+                          </div>
+                          <div style="flex:1;min-width:0">
+                            <svg width="100%" height="100%" viewBox="0 0 300 140" preserveAspectRatio="none" style="display:block;cursor:crosshair"
+                              @mousemove.prevent="diskHoverAt($event)" @touchmove.prevent="diskHoverAt($event)">
+                              <path :d="diskGrid()" stroke="#21262d" stroke-width="0.5" fill="none" vector-effect="non-scaling-stroke"/>
+                              <path :d="diskPath('dr', true)" fill="rgba(57,197,207,0.08)" stroke="none"/>
+                              <path :d="diskPath('dr')" fill="none" stroke="#39c5cf" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+                              <path :d="diskPath('dw')" fill="none" stroke="#f0883e" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+                              <line x-show="diskHover >= 0" :x1="diskHoverX()" :x2="diskHoverX()" y1="0" y2="140" stroke="#484f58" stroke-width="0.5" stroke-dasharray="2,2" vector-effect="non-scaling-stroke"/>
+                            </svg>
+                          </div>
+                        </div>
+                        <div class="disk-time-labels">
+                          <template x-for="(p, i) in diskTimeLabels()" :key="'dt-'+i">
+                            <span x-text="p"></span>
+                          </template>
+                        </div>
+                        <template x-if="diskHover >= 0 && diskHist[diskHover]">
+                          <div class="chart-tooltip" :style="{ top: '8px', left: diskTipLeft() + 'px' }">
+                            <div class="chart-tooltip-time" x-text="chartTimeLabelFull(diskHist[diskHover])"></div>
+                            <div class="chart-tooltip-row"><span class="chart-tooltip-dot" style="background:#39c5cf"></span><span>Read:</span><span style="font-weight:600" x-text="diskRate(diskHist[diskHover].dr)"></span></div>
+                            <div class="chart-tooltip-row"><span class="chart-tooltip-dot" style="background:#f0883e"></span><span>Write:</span><span style="font-weight:600" x-text="diskRate(diskHist[diskHover].dw)"></span></div>
+                            <div class="chart-tooltip-row"><span class="chart-tooltip-dot" style="background:#8b949e"></span><span>Busy:</span><span style="font-weight:600" x-text="Math.round(diskHist[diskHover].b || 0) + '%'"></span></div>
+                          </div>
+                        </template>
+                        <div class="disk-note-legend">
+                          <span style="color:#39c5cf">&#9473; read</span> <span style="color:#f0883e;margin-left:8px">&#9473; write</span>
+                        </div>
+                      </div>
+                    </td></tr>
+                </template>
+              </tbody>
+            </template>
+          </table>
+        </div>
+      </template>
+    </div>
+  </div>
+
   <div x-show="activeTab === 'tools'" x-cloak>
     <div class="config-wrap">
 
@@ -3898,6 +4039,11 @@
                 <div class="config-toggle" :class="{ on: config.showCharts === 'true' }" @click="config.showCharts = config.showCharts === 'true' ? 'false' : 'true'; configDirty = true"></div>
               </div>
               <div class="config-hint">CPU and RAM history charts in expanded container view</div>
+              <div class="config-field">
+                <span class="config-label">Show the Disks tab</span>
+                <div class="config-toggle" :class="{ on: config.disksEnabled !== 'false' }" @click="config.disksEnabled = config.disksEnabled !== 'false' ? 'false' : 'true'; configDirty = true"></div>
+              </div>
+              <div class="config-hint">Load on each disk of this server. Turned off, the tab is hidden and Constat stops measuring the disks. On Unraid it also stops starting the small helper container that reads the disk names.</div>
             </div>
           </div>
 
@@ -5380,6 +5526,16 @@ function app() {
 
     // Charts
     chartRange: '1h',
+    diskData: null,
+    diskOpen: '',
+    diskRange: '24h',
+    diskHist: null,
+    diskHistLoading: false,
+    diskHover: -1,
+    diskHoverPx: 0,
+    diskHoverW: 0,
+    _diskTimer: null,
+    _diskHistTimer: null,
     chartData: null,
     chartLoading: false,
     chartShowCpu: false,
@@ -5559,6 +5715,8 @@ function app() {
       if (tab === 'network') {
         this.loadNetView();
       }
+      if (tab === 'disks' && prev !== 'disks') this.startDisks();
+      if (prev === 'disks' && tab !== 'disks') this.stopDisks();
     },
 
     tabDesc() {
@@ -5568,10 +5726,215 @@ function app() {
         network: this.netView === 'ports' ? 'Which ports the containers use on this server. Type a number to see if it is free.'
           : this.netView === 'shared' ? 'Containers that use the network of another container, for example a VPN container.'
           : 'Containers grouped by network. Containers that use another container\'s network are drawn under it. Click a container for details.',
+        disks: 'Load on each disk of this server. Click a disk for its history.',
         tools: 'CPU watch, memory watch, cleanup, image updates and network repair.',
         config: 'Changes take effect after container restart.',
       };
       return descs[this.activeTab] || '';
+    },
+
+    // ---- Disks ----
+    startDisks() {
+      this.fetchDisks();
+      if (this._diskTimer) clearInterval(this._diskTimer);
+      this._diskTimer = setInterval(() => this.fetchDisks(), 5000);
+      if (this.diskOpen) this.fetchDiskHistory();
+    },
+
+    stopDisks() {
+      if (this._diskTimer) { clearInterval(this._diskTimer); this._diskTimer = null; }
+      if (this._diskHistTimer) { clearInterval(this._diskHistTimer); this._diskHistTimer = null; }
+    },
+
+    async fetchDisks() {
+      try {
+        const resp = await fetch('/api/disks');
+        if (!resp.ok) return;
+        this.diskData = await resp.json();
+      } catch (e) { /* the next poll tries again */ }
+    },
+
+    diskGroups() {
+      if (!this.diskData) return [];
+      const unraid = this.diskData.unraid && this.diskData.readAt;
+      const groups = [];
+      const byKey = {};
+      for (const d of this.diskData.disks) {
+        const key = d.group === 'pool' ? 'pool:' + d.pool : d.group;
+        if (!byKey[key]) {
+          let title = { parity: 'Parity', array: 'Array', boot: 'Boot', other: unraid ? 'Not in the array or a pool' : 'Disks' }[d.group] || d.group;
+          if (d.group === 'pool') title = 'Pool: ' + d.pool;
+          byKey[key] = { key, title, disks: [] };
+          groups.push(byKey[key]);
+        }
+        byKey[key].disks.push(d);
+      }
+      return groups;
+    },
+
+    // One entry per tbody: a group title, or a disk (with its chart row).
+    diskRows() {
+      const rows = [];
+      for (const g of this.diskGroups()) {
+        rows.push({ key: 'g:' + g.key, group: g.title });
+        for (const d of g.disks) rows.push({ key: 'd:' + d.id, d });
+      }
+      return rows;
+    },
+
+    diskReadAgo() {
+      if (!this.diskData || !this.diskData.readAt) return '';
+      const s = Math.max(0, Math.round(Date.now() / 1000 - this.diskData.readAt));
+      if (s < 10) return 'just now';
+      if (s < 60) return s + ' seconds ago';
+      const m = Math.round(s / 60);
+      return m === 1 ? '1 minute ago' : m + ' minutes ago';
+    },
+
+    diskSize(bytes) {
+      if (!bytes) return '-';
+      const tb = bytes / 1e12;
+      if (tb >= 1) return (tb >= 10 || Number.isInteger(Math.round(tb * 10) / 10) ? Math.round(tb) : tb.toFixed(1)) + ' TB';
+      return Math.round(bytes / 1e9) + ' GB';
+    },
+
+    diskRate(bps) {
+      if (!bps || bps < 1024) return '-';
+      return this.formatRate(bps);
+    },
+
+    diskBusyColor(b) {
+      if (b >= 90) return '#f85149';
+      if (b >= 60) return '#d29922';
+      return '#3fb950';
+    },
+
+    toggleDisk(d) {
+      if (this.diskOpen === d.id) {
+        this.diskOpen = '';
+        this.diskHist = null;
+        if (this._diskHistTimer) { clearInterval(this._diskHistTimer); this._diskHistTimer = null; }
+        return;
+      }
+      this.diskOpen = d.id;
+      this.diskHist = null;
+      this.diskHover = -1;
+      this.fetchDiskHistory();
+      if (this._diskHistTimer) clearInterval(this._diskHistTimer);
+      this._diskHistTimer = setInterval(() => { if (this.diskOpen) this.fetchDiskHistory(); }, 30000);
+    },
+
+    async fetchDiskHistory() {
+      if (!this.diskOpen) return;
+      const id = this.diskOpen;
+      const ranges = { '1h': 3600, '6h': 21600, '24h': 86400, '3d': 259200, '7d': 604800 };
+      const since = Math.floor(Date.now() / 1000) - (ranges[this.diskRange] || 86400);
+      this.diskHistLoading = true;
+      try {
+        const resp = await fetch('/api/disks/history?id=' + encodeURIComponent(id) + '&since=' + since);
+        if (!resp.ok) return;
+        const raw = await resp.json();
+        if (this.diskOpen !== id) return;
+        this.diskHist = this._diskDownsample(raw, 150);
+      } catch (e) {
+        console.error('Disk history:', e);
+      } finally {
+        this.diskHistLoading = false;
+      }
+    },
+
+    _diskDownsample(data, target) {
+      if (!data || data.length <= target) return data || [];
+      const size = Math.ceil(data.length / target);
+      const out = [];
+      for (let i = 0; i < data.length; i += size) {
+        const b = data.slice(i, i + size);
+        const avg = f => b.reduce((s, p) => s + (p[f] || 0), 0) / b.length;
+        out.push({ t: b[Math.floor(b.length / 2)].t, dr: avg('dr'), dw: avg('dw'), b: avg('b') });
+      }
+      return out;
+    },
+
+    diskScale() {
+      const pts = this.diskHist || [];
+      const maxRate = Math.max(...pts.map(p => Math.max(p.dr || 0, p.dw || 0)), 1);
+      let unit, div;
+      if (maxRate >= 1048576) { unit = 'MB/s'; div = 1048576; }
+      else if (maxRate >= 1024) { unit = 'KB/s'; div = 1024; }
+      else { unit = 'B/s'; div = 1; }
+      const ns = this._niceScale(maxRate / div);
+      const ticks = [];
+      for (let i = Math.round(ns.max / ns.step); i >= 0; i--) {
+        const v = +(i * ns.step).toFixed(10);
+        ticks.push({ label: v === 0 ? '0' : (v % 1 === 0 ? v.toFixed(0) : v.toFixed(1)) + ' ' + unit, fraction: v / ns.max });
+      }
+      return { max: ns.max * div, ticks };
+    },
+
+    diskGrid() {
+      return this.diskScale().ticks.slice(1, -1).map(t => {
+        const y = (4 + 132 * (1 - t.fraction)).toFixed(1);
+        return 'M 0 ' + y + ' L 300 ' + y;
+      }).join(' ');
+    },
+
+    diskPath(field, area) {
+      const pts = this.diskHist || [];
+      if (pts.length < 2) return '';
+      const max = this.diskScale().max;
+      const tMin = pts[0].t, tRange = (pts[pts.length - 1].t - tMin) || 1;
+      let d = '';
+      pts.forEach((p, i) => {
+        const x = ((p.t - tMin) / tRange) * 300;
+        const y = 4 + 132 - Math.min((p[field] || 0) / max, 1) * 132;
+        d += (i === 0 ? 'M ' : ' L ') + x.toFixed(1) + ',' + y.toFixed(1);
+      });
+      if (area) d += ' L 300,136 L 0,136 Z';
+      return d;
+    },
+
+    diskTimeLabels() {
+      const pts = this.diskHist || [];
+      if (pts.length < 2) return [];
+      const long = this.diskRange === '3d' || this.diskRange === '7d';
+      const n = (long || this.diskRange === '24h' || this.diskRange === '6h') ? 7 : 5;
+      const tMin = pts[0].t, tMax = pts[pts.length - 1].t;
+      const h12 = this.config && this.config.timeFormat === '12h';
+      const out = [];
+      for (let i = 0; i < n; i++) {
+        const d = new Date((tMin + (i / (n - 1)) * (tMax - tMin)) * 1000);
+        const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: h12 });
+        out.push(long ? d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ' + time : time);
+      }
+      return out;
+    },
+
+    diskHoverAt(ev) {
+      const pts = this.diskHist || [];
+      if (pts.length < 2) return;
+      const rect = ev.currentTarget.getBoundingClientRect();
+      const cx = ev.touches ? ev.touches[0].clientX : ev.clientX;
+      const frac = Math.min(Math.max((cx - rect.left) / rect.width, 0), 1);
+      const tMin = pts[0].t, tMax = pts[pts.length - 1].t;
+      const target = tMin + frac * (tMax - tMin);
+      let best = 0;
+      for (let i = 1; i < pts.length; i++) if (Math.abs(pts[i].t - target) < Math.abs(pts[best].t - target)) best = i;
+      this.diskHover = best;
+      const wrap = ev.currentTarget.closest('[style*="position:relative"]');
+      const wr = wrap ? wrap.getBoundingClientRect() : rect;
+      this.diskHoverPx = cx - wr.left;
+      this.diskHoverW = wr.width;
+    },
+
+    diskHoverX() {
+      const pts = this.diskHist || [];
+      if (this.diskHover < 0 || pts.length < 2) return 0;
+      const tMin = pts[0].t, tRange = (pts[pts.length - 1].t - tMin) || 1;
+      return ((pts[this.diskHover].t - tMin) / tRange) * 300;
+    },
+
+    diskTipLeft() {
+      return this.diskHoverPx > this.diskHoverW - 180 ? this.diskHoverPx - 175 : this.diskHoverPx + 15;
     },
 
     // ---- Ports in use ----

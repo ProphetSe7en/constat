@@ -30,6 +30,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == unraidHelperArg {
 		os.Exit(unraidHelperMain(os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == unraidDisksArg {
+		os.Exit(unraidDisksMain())
+	}
 	if len(os.Args) > 1 && os.Args[1] == selfHelperArg {
 		os.Exit(selfHelperMain(os.Args[2:]))
 	}
@@ -128,6 +131,11 @@ func main() {
 	memTriggers := app.memWatch.Triggers
 	app.stats.memTriggers.Store(&memTriggers)
 	go app.memWatch.Run(ctx)
+	app.disks = NewDiskMonitor(app)
+	if cfg, err := ReadConfig(configPath); err == nil {
+		app.disks.SetEnabled(cfg.DisksEnabled != "false")
+	}
+	go app.disks.Run(ctx)
 
 	// Stats-history cleanup: phantom containers (transient one-shots with
 	// auto-generated names like `admiring_hofstadter`, left behind when
@@ -213,6 +221,8 @@ func main() {
 	// Network topology
 	mux.HandleFunc("GET /api/networks", app.handleNetworks)
 	mux.HandleFunc("GET /api/cpu-watch", app.handleCPUWatch)
+	mux.HandleFunc("GET /api/disks", app.handleDisks)
+	mux.HandleFunc("GET /api/disks/history", app.handleDiskHistory)
 	mux.HandleFunc("GET /api/ports", app.handlePorts)
 	mux.HandleFunc("GET /api/parent-watch", app.handleParentWatch)
 	mux.HandleFunc("POST /api/parent-watch/{name}/repair", app.handleParentRepair)
@@ -518,6 +528,7 @@ type App struct {
 	parentWatch *ParentWatch
 	cpuWatch    *CPUWatch
 	memWatch    *MemoryWatch
+	disks       *DiskMonitor
 	unraid   bool // the Docker host runs Unraid
 	// imageWork is held by whatever pulls or deletes images, so cleanup
 	// never removes an image an update is about to use.

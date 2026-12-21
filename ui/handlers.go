@@ -1092,6 +1092,10 @@ func (app *App) handleUpdateConfig(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "showCharts must be 'true' or 'false'")
 		return
 	}
+	if config.DisksEnabled != "" && config.DisksEnabled != "true" && config.DisksEnabled != "false" {
+		writeError(w, 400, "disksEnabled must be 'true' or 'false'")
+		return
+	}
 
 	// Validate Gotify fields
 	for _, field := range []struct{ name, val string }{
@@ -1464,6 +1468,9 @@ func (app *App) handleUpdateConfig(w http.ResponseWriter, r *http.Request) {
 	if app.restartManager != nil {
 		maxR, cooldown := loadRestartConfig()
 		app.restartManager.SetConfig(maxR, cooldown)
+	}
+	if app.disks != nil {
+		app.disks.SetEnabled(config.DisksEnabled != "false")
 	}
 
 	writeJSON(w, map[string]string{"status": "saved"})

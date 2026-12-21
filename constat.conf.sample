@@ -219,6 +219,11 @@ SHOW_STATS="true"
 # Show CPU/RAM history charts in expanded container view
 SHOW_CHARTS="true"
 
+# Show the Disks tab: load on each disk of this server. "false" hides the tab
+# and stops measuring the disks. On Unraid it also stops the small helper
+# container that reads the disk names.
+DISKS_ENABLED="true"
+
 #=== COLORS ==================================================================#
 # Discord embed colors (hex without #)
 

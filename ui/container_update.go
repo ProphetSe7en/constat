@@ -468,6 +468,15 @@ func (u *ContainerUpdater) Job() *UpdateJob {
 	return &j
 }
 
+// SelfID is the container Constat runs in, looked up the first time, or ""
+// when Constat does not run in a container.
+func (u *ContainerUpdater) SelfID(ctx context.Context) string {
+	_ = u.findSelf(ctx)
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.rec.selfID
+}
+
 // Works reports whether a container is part of the update that is running.
 func (u *ContainerUpdater) Works(name string) bool {
 	if u == nil {
@@ -766,7 +775,7 @@ func truncate(s string, n int) string {
 // isSwapName reports whether a name is one Constat gives a container that
 // only exists while an update lasts.
 func isSwapName(name string) bool {
-	return realName(name) != name || name == unraidHelper || isSelfHelper(name)
+	return realName(name) != name || name == unraidHelper || name == unraidDisksHelper || isSelfHelper(name)
 }
 
 func realName(name string) string {

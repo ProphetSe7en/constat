@@ -60,6 +60,7 @@ type ConfigData struct {
 	UpdateExclude       string `json:"updateExclude"`       // comma-separated container names to skip
 	UnraidStatus        string `json:"unraidStatus"`        // "true": tell Unraid's Docker page about updates
 	RemoveOldImage      string `json:"removeOldImage"`      // "true": delete the previous image after an update
+	DisksEnabled        string `json:"disksEnabled"`        // "false": no Disks tab, no disk sampling
 	// Automatic updates
 	AutoUpdateEnabled string `json:"autoUpdateEnabled"` // "true" or "false"
 	AutoUpdateTime    string `json:"autoUpdateTime"`    // "HH:MM"
@@ -417,6 +418,10 @@ func ReadConfig(path string) (*ConfigData, error) {
 	if data.UnraidStatus == "" {
 		data.UnraidStatus = "false"
 	}
+	data.DisksEnabled = values["DISKS_ENABLED"]
+	if data.DisksEnabled == "" {
+		data.DisksEnabled = "true"
+	}
 	data.AutoUpdateEnabled = values["AUTO_UPDATE_ENABLED"]
 	if data.AutoUpdateEnabled == "" {
 		data.AutoUpdateEnabled = "false"
@@ -560,6 +565,7 @@ func WriteConfig(path string, data *ConfigData) error {
 		"UPDATE_CHECK_INTERVAL":   data.UpdateCheckInterval,
 		"UPDATE_EXCLUDE":          data.UpdateExclude,
 		"UNRAID_STATUS":           data.UnraidStatus,
+		"DISKS_ENABLED":           data.DisksEnabled,
 		"UPDATE_REMOVE_OLD_IMAGE": data.RemoveOldImage,
 		"AUTO_UPDATE_ENABLED":     data.AutoUpdateEnabled,
 		"AUTO_UPDATE_TIME":        data.AutoUpdateTime,
