@@ -16,7 +16,7 @@ Back up containers that keep important data. Constat can put the previous versio
 
 ## Update several containers
 
-Click **Update all** above the table. Every outdated container is selected, so clear the ones you want to leave alone. They are updated one at a time. If one fails, the rest continue.
+Click **Update all** above the table. It does not start right away: it opens a list of every outdated container, all ticked. Untick the ones you want to leave alone, for example Plex while someone is watching, or click **Clear** and tick only the ones you want. Then click **Update**. They are updated one at a time. If one fails, the rest continue.
 
 **Stop after this one** finishes the current container and leaves the rest.
 
@@ -27,6 +27,7 @@ Turn on **Automatic updates** under **Tools > Image Updates**.
 - **Time and days:** when to check and update.
 - **Only these:** updates the containers you select.
 - **All except these:** updates everything else, including containers you add later.
+- **Update Constat itself too:** Constat is updated last, in either mode. Off unless ticked.
 
 Stopped containers are skipped. So is a version that did not work last time, until there is a newer one. **Last run** shows what was updated and what was skipped.
 
@@ -48,9 +49,12 @@ Containers that share the updated container's network, such as apps behind a VPN
 
 You get one message on Discord or Gotify when it is done, if notifications are set up.
 
+## Updating Constat itself
+
+Constat cannot replace its own container while it runs. It downloads the new image and starts a small helper container, which replaces Constat in the same way as any other update and is removed afterwards. The page loses its connection for a minute or two and comes back by itself. If the new version does not work, the helper puts the previous one back, and the Constat that runs afterwards tells you what happened.
+
 ## What Constat cannot update
 
-- Its own container.
 - The socket proxy it uses to reach Docker.
 - Images built on this machine.
 - Images pinned to one exact version with a digest (`@sha256:...`).

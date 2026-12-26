@@ -4,7 +4,7 @@
 
 Watch your Docker containers from the browser: live stats, health, logs and events, with automatic restarts and notifications to Discord and Gotify.
 
-Constat shows every container on the host with its CPU, memory, disk and network use. It restarts containers that turn unhealthy, warns you or restarts them when they use too much memory, tells you when a newer image is available, and can update the container for you. Sequences start and stop groups of containers in the right order, and can react on their own when a container they depend on goes down.
+Constat shows every container on the host with its CPU, memory, disk and network use. It restarts containers that turn unhealthy, warns you or restarts them when they use too much memory or CPU, and gives containers their network back when the VPN container they run through restarts. It tells you when a newer image is available and can update the container for you, Constat included. Sequences start and stop groups of containers in the right order, and can react on their own when a container they depend on goes down.
 
 ![Constat containers view](docs/images/containers.png)
 
@@ -27,8 +27,9 @@ Constat shows every container on the host with its CPU, memory, disk and network
 ### Keeping containers running
 
 - **Auto-restart:** containers with the label `constat.restart=true` are restarted when they turn unhealthy. If a container keeps failing, Constat stops it after the number of tries you set and sends you a message.
-- **Memory watch:** a limit per container. When it stays above the limit for the time you choose, Constat warns you or restarts the container.
-- **Image updates:** see which containers have a newer image. Update one container, several at once, or let Constat do it on a schedule. If a new version does not start properly, the previous one is put back. Private registries are supported.
+- **Memory and CPU watch:** a limit per container. When it stays above the limit for the time you choose, Constat warns you, restarts the container, or warns first and restarts if it does not come down.
+- **Network Repair:** apps that use another container's network, such as apps behind a VPN container, get their network back when that container restarts or is replaced. Off by default.
+- **Image updates:** see which containers have a newer image. Update one container, several at once, or let Constat do it on a schedule. If a new version does not start properly, the previous one is put back. Private registries are supported. Constat can update itself too.
 - **Cleanup:** remove unused images and volumes on a schedule or by hand. A keep list, an age limit and the label `constat.keep=true` protect images you want to keep. Volumes with a name are never removed by the scheduled cleanup.
 - **Healthcheck suggestions:** for common images without a healthcheck, Constat suggests one you can paste into the container settings.
 
@@ -43,11 +44,12 @@ Constat shows every container on the host with its CPU, memory, disk and network
 
 ![A sequence with three stages](docs/images/sequences.png)
 
-### Logs, events and network
+### Logs, events, network and disks
 
 - **Logs:** live logs for any container, colored by level.
-- **Events:** starts, stops, crashes, health changes, memory warnings and sequence runs in one timeline.
-- **Network:** your Docker networks and the containers on each.
+- **Events:** starts, stops, crashes, health changes, memory and CPU warnings and sequence runs in one timeline.
+- **Network:** a map of your Docker networks, the ports your containers use, and which containers depend on another container's network.
+- **Disks:** read, write and how busy each disk in the server is, with history. On Unraid also the disk names, spin status and temperature.
 
 ### Notifications
 
@@ -138,9 +140,13 @@ Containers without the label are still watched. You get the health messages, but
 
 ### Memory watch
 
-Add a rule under **Tools > Memory Watch**: a container, a limit (for example `4g`), how long it may stay above the limit, and what to do (warn or restart). Rules can measure the memory the program uses, or the total including page cache and kernel memory. The total is what `docker stats` shows; it can grow large for torrent clients without the program using more memory.
+Add a rule under **Tools > Memory Watch**: a container, a limit (for example `4g`), how long it may stay above the limit, and what to do (warn, restart, or warn then restart). Rules can measure the memory the program uses, or the total including page cache and kernel memory. The total is what `docker stats` shows; it can grow large for torrent clients without the program using more memory.
 
 A restart rule can be limited to a number of restarts in a time window, for example 3 in 24 hours. When it reaches that limit, Constat stops the container instead of restarting it again.
+
+### CPU watch
+
+Add a rule under **Tools > CPU Watch**, or from a container's detail panel: a container, a limit in cores (for example `0.9`), a time window, and what to do. One core is 100% in the CPU column. A program stuck in a loop often uses exactly one core, which is only a small share of a large server, so the limit is in cores and not in percent of the server. Constat uses the average over the window, so short bursts do not count. Restarts can be limited the same way as for memory watch.
 
 ### Image updates
 
@@ -158,6 +164,12 @@ Public images need no setup. For private images, add a login under **Private reg
 - **Docker Hub:** an [access token](https://hub.docker.com/settings/security) with read-only access.
 
 Logins are checked against the registry before they are saved, and stored in `/config/.docker/config.json`, the same file `docker login` writes. They are never shown again or sent back to the browser.
+
+### Network Repair
+
+Some containers use the network of another container, for example qBittorrent behind a VPN container. When that container restarts, or is replaced by Unraid, an update or Docker Compose, the others lose their network. Turn on **Repair automatically** under **Tools > Network Repair**, and Constat reconnects them once the container is healthy again. **Network > Network Repair** shows which containers depend on which, and has a **Repair now** button.
+
+Constat does the same job as [ContainerNetwork AutoFix](https://github.com/ProphetSe7en/containernetwork-autofix). If CNAF looks after a container, Constat leaves it alone, so you can run both.
 
 ### Cleanup
 
@@ -192,7 +204,9 @@ The first visit asks you to create an admin account. By default, devices on your
 
 ## How it works
 
-Constat runs two programs in one container. A small shell script follows Docker events and sends the state, health and memory messages. A Go program serves the Web UI, collects the live stats and runs auto-restart, sequences, update checks and cleanup.
+Constat runs two programs in one container. A small shell script follows Docker events and sends the state and health messages. A Go program serves the Web UI, collects the live stats and runs auto-restart, memory and CPU watch, Network Repair, sequences, update checks and cleanup.
+
+For a few jobs Constat starts a short-lived helper container from its own image: to update itself, to correct Unraid's update status, and to read the disk names from Unraid. Each helper is removed when it is done, and helpers are not shown in the container list.
 
 Disk read and write is what each container does on its own storage: appdata, pools and its image. On Unraid, files read or written through `/mnt/user` are handled by the host and are not counted per container.
 

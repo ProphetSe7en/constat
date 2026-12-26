@@ -1,5 +1,53 @@
 # Changelog
 
+## v0.12.0
+
+Constat can now give containers their network back when the container they share it with restarts, watch CPU use, update itself and show the load on each disk. Your settings carry over, and nothing new acts on its own until you turn it on.
+
+### Highlights
+
+- Network Repair: apps behind a VPN container get their network back when the VPN container restarts or is replaced.
+- CPU Watch: warn or restart a container that uses too much CPU for too long.
+- Constat can update itself.
+- New Disks tab: the load on each disk, and on Unraid the disk names, spin status and temperature.
+- Ports view: every port your containers use, and whether a port is free.
+- A calmer network map.
+
+### New: Network Repair
+
+Some containers use the network of another container, for example qBittorrent behind a VPN container. When that container restarts, or is replaced by Unraid, an update or Docker Compose, the others lose their network and stay offline until someone restarts them. Constat can now fix that. It is the same job ContainerNetwork AutoFix (CNAF) does, and containers that CNAF looks after are left to it.
+
+Turn on **Repair automatically** under **Tools > Network Repair**. Constat waits until the container is healthy, so a VPN has connected first, and then reconnects the containers that depend on it. A container that could not start while the other one was down is started. **Repair when Constat starts** also fixes what broke while Constat was not running. It is off by default.
+
+**Network > Network Repair** shows each container whose network others use, with the state of each container that depends on it, and a **Repair now** button. A container that lost its network gets a **No network** badge in the table. **Activity** shows each repair step by step, and **Log** keeps the last 1000 lines.
+
+### New: CPU Watch
+
+Add a rule under **Tools > CPU Watch**, or from a container's detail panel: a limit in cores, a time window, and what to do: **Warn**, **Restart** or **Warn then restart**. One core is 100% in the CPU column. Constat uses the average over the window, so short bursts do not count. You can limit the number of restarts, for example 3 in 24 hours. When a container reaches that limit, Constat stops it and sends you a message. **Pause all rules** turns every rule off without removing it.
+
+### New: Constat updates itself
+
+Constat can now update its own container: with its **Update** button, with **Update all**, or with automatic updates when you tick **Update Constat itself too**. Constat cannot replace its own container while it runs, so a small helper container does it and is removed afterwards. The page loses its connection for a minute or two and comes back by itself. If the new version does not work, the previous one is put back. Update all and automatic updates do Constat last.
+
+### New: Disks tab
+
+The Disks tab shows how much each disk in the server reads and writes and how busy it is, with a chart from 1 hour up to 7 days. On Unraid, the disks have their Unraid names and are grouped by parity, array and pool, with spin status and temperature. A small helper container reads these from Unraid when Constat starts, and once a minute while the tab is open. Measuring the load does not wake disks that have spun down. To hide the tab, turn off **Show the Disks tab** under **Config > Display**. Constat then stops measuring the disks.
+
+### New: Ports
+
+**Network > Ports** lists every port your containers publish on the server, stopped containers included, with a search that tells you whether a port is free. For a VPN container it also shows the containers that use its network.
+
+### Changed
+
+- **Memory watch** has a new action, **Warn then restart**: a warning first, and a restart if memory is still above the limit after the same time again. Restart counts are kept when Constat restarts. Existing rules work as before.
+- **Network map:** one card per network. Containers that use another container's network are drawn under it. Stopped containers are hidden until you ask for them, and there is a search and a switch for IP addresses.
+- **Containers tab:** a **Check for updates** button sits next to **Update all**. A check by hand shows its results even when scheduled checks are off. The gear menu chooses which filter buttons show. Healthy and No Health are hidden by default, since the header already counts them.
+
+### Fixed
+
+- A memory watch limit with decimals, such as `1.5g`, was rounded down to whole gigabytes.
+- Right after an update, the Containers tab could show the old state for up to 13 seconds.
+
 ## v0.11.0
 
 Constat can now update your containers: one at a time, several at once, or on a schedule. Nothing is updated until you click Update or turn on automatic updates.
