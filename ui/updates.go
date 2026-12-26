@@ -32,19 +32,22 @@ type UpdateStatus struct {
 // /distribution/{ref}/json endpoint (DistributionInspect). Credentials for
 // private registries come from the RegistryStore.
 type UpdateChecker struct {
-	mu             sync.RWMutex
-	docker         *client.Client
-	registry       *RegistryStore
-	results        map[string]*UpdateStatus
-	lastFullRun    time.Time
-	checking       bool
-	wasEnabled     bool
-	manualTrigger  chan struct{}
-	checkProgress  int    // containers processed in current run
-	checkTotal     int    // total containers queued for current run
-	checkCurrent   string // container currently being checked
-	runStarted     time.Time
-	updated        map[string]time.Time // containers Constat has updated since it started
+	mu            sync.RWMutex
+	docker        *client.Client
+	registry      *RegistryStore
+	results       map[string]*UpdateStatus
+	lastFullRun   time.Time
+	checking      bool
+	wasEnabled    bool
+	manualTrigger chan struct{}
+	checkProgress int    // containers processed in current run
+	checkTotal    int    // total containers queued for current run
+	checkCurrent  string // container currently being checked
+	runStarted    time.Time
+	updated       map[string]time.Time // containers Constat has updated since it started
+	// afterCheck, when set, gets the containers a finished check found up
+	// to date while Unraid's status setting is on.
+	afterCheck func([]unraidNote)
 }
 
 // NewUpdateChecker creates a new update checker
@@ -257,6 +260,10 @@ feed:
 		}
 	}
 
+	if uc.afterCheck != nil && cfg.UnraidStatus == "true" {
+		go uc.afterCheck(uc.upToDate())
+	}
+
 	// Count total updates
 	uc.mu.RLock()
 	totalUpdates := 0
@@ -270,6 +277,20 @@ feed:
 	log.Printf("Updates: complete — %d checked, %d up to date, %d updates, %d new", len(containers), len(containers)-totalUpdates, totalUpdates, len(newUpdateNames))
 
 	return newUpdateNames
+}
+
+// upToDate lists the containers the check that just ran found up to date.
+func (uc *UpdateChecker) upToDate() []unraidNote {
+	uc.mu.RLock()
+	defer uc.mu.RUnlock()
+	var notes []unraidNote
+	for name, v := range uc.results {
+		if !v.HasUpdate && v.Error == "" && v.RemoteDigest != "" && !v.CheckedAt.Before(uc.runStarted) {
+			notes = append(notes, unraidNote{name, v.Image, v.RemoteDigest})
+		}
+	}
+	slices.SortFunc(notes, func(a, b unraidNote) int { return strings.Compare(a.Name, b.Name) })
+	return notes
 }
 
 // notifyNew tells about containers that have become outdated.
@@ -288,7 +309,6 @@ func (uc *UpdateChecker) notifyNew(newUpdateNames []string) {
 		go sendGotifyMaintenance("Image Updates Available", fmt.Sprintf("%d new update(s) available:\n\n%s", len(newUpdateNames), strings.Join(lines, "\n")))
 	}
 }
-
 
 // checkWorkers is how many containers are checked at the same time.
 const checkWorkers = 4

@@ -30,6 +30,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == unraidHelperArg {
 		os.Exit(unraidHelperMain(os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == unraidMatchArg {
+		os.Exit(unraidMatchMain(os.Args[2:]))
+	}
 	if len(os.Args) > 1 && os.Args[1] == unraidDisksArg {
 		os.Exit(unraidDisksMain())
 	}
@@ -180,6 +183,16 @@ func main() {
 	// Start update checker
 	updateChecker := NewUpdateChecker(cli, registryStore)
 	app.updateChecker = updateChecker
+	if app.unraid {
+		updateChecker.afterCheck = func(notes []unraidNote) {
+			fixed, err := app.updater.matchUnraid(ctx, notes)
+			if err != nil {
+				log.Printf("Updates: could not compare with Unraid's status: %v", err)
+			} else if len(fixed) > 0 {
+				log.Printf("Updates: Unraid showed an update for %s, but the newest image is installed; corrected", strings.Join(fixed, ", "))
+			}
+		}
+	}
 	app.updater.ResumeSelfUpdate(ctx)
 	go updateChecker.Run(ctx)
 	go app.updater.RunSchedule(ctx)

@@ -73,6 +73,8 @@ type ContainerUpdater struct {
 	held   bool // sequences are on hold
 	batch  *UpdateBatch
 	memory updateMemory
+
+	unraidMu sync.Mutex // one helper for Unraid's files at a time
 }
 
 func NewContainerUpdater(app *App, docker *client.Client) *ContainerUpdater {
